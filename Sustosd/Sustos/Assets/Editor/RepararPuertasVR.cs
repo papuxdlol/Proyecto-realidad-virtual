@@ -9,12 +9,13 @@ using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
 using UnityEngine.XR.Interaction.Toolkit.UI;
+using UnityEngine.Video;
 using TMPro;
 
 [InitializeOnLoad]
 public class RepararPuertasVR : EditorWindow
 {
-    private const string AutoFixFlagPath = "Temp/AutoFixSustosVR_v30.flag";
+    private const string AutoFixFlagPath = "Temp/AutoFixSustosVR_v31.flag";
 
     static RepararPuertasVR()
     {
@@ -239,7 +240,7 @@ public class RepararPuertasVR : EditorWindow
                     Undo.RecordObject(scriptPuerta, "Asignar Sonidos y AutoCierre Puerta");
                     scriptPuerta.anguloAbierta = PuertaAutoCierre.ObtenerAnguloAperturaOptimo(t.name);
                     scriptPuerta.segundosParaCerrarse = 5.5f;
-                    scriptPuerta.delayAccion = 0.14f;
+                    scriptPuerta.delayAccion = 0.02f;
                     if (clipAbrirPuerta != null) scriptPuerta.sonidoAbrir = clipAbrirPuerta;
                     if (clipCerrarPuerta != null) scriptPuerta.sonidoCerrar = clipCerrarPuerta;
                     if (clipAbrirAnomalia != null) scriptPuerta.sonidoAbrirAnomalia = clipAbrirAnomalia;
@@ -428,23 +429,53 @@ public class RepararPuertasVR : EditorWindow
         AudioClip clipCabReal    = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Model/sonido/freesound_community-opening-closing-cabinet-door-101970.mp3");
         AudioClip clipTvStatReal = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Model/sonido/yourugor-tv-static-noise-291374.mp3");
 
+        List<VideoClip> clipsTvValidos = new List<VideoClip>();
+        VideoClip clipTvAnomalia = null;
+        if (Directory.Exists("Assets/Model/media"))
+        {
+            string[] rutasMp4 = Directory.GetFiles("Assets/Model/media", "*.mp4", SearchOption.TopDirectoryOnly);
+            System.Array.Sort(rutasMp4, System.StringComparer.OrdinalIgnoreCase);
+            foreach (string rutaRaw in rutasMp4)
+            {
+                string rutaAsset = rutaRaw.Replace('\\', '/');
+                string nombreLower = Path.GetFileNameWithoutExtension(rutaAsset).ToLowerInvariant();
+                if (nombreLower.Contains("jew or goy"))
+                    continue;
+                VideoClip vc = AssetDatabase.LoadAssetAtPath<VideoClip>(rutaAsset);
+                if (vc == null) continue;
+                if (nombreLower.Contains("jupiter") || nombreLower.Contains("static") || nombreLower.Contains("estatica"))
+                {
+                    if (clipTvAnomalia == null) clipTvAnomalia = vc;
+                }
+                clipsTvValidos.Add(vc);
+            }
+            if (clipTvAnomalia == null && clipsTvValidos.Count > 0)
+                clipTvAnomalia = clipsTvValidos[clipsTvValidos.Count - 1];
+        }
+
         foreach (InteractivoMuebleYElectronicoVR me in Object.FindObjectsByType<InteractivoMuebleYElectronicoVR>(FindObjectsInactive.Include))
         {
             if (me == null) continue;
-            Undo.RecordObject(me, "Asignar Sonidos Reales Muebles y Electrodomesticos");
+            Undo.RecordObject(me, "Asignar Sonidos y Videos Reales Muebles y TVs");
             if (clipDrawerReal != null) me.clipCajonReal = clipDrawerReal;
             if (clipFridgeReal != null) me.clipRefrigerador = clipFridgeReal;
             if (clipMicroReal != null)  me.clipMicroondas = clipMicroReal;
             if (clipWashReal != null)   me.clipLavadora = clipWashReal;
             if (clipCabReal != null)    me.clipGabinete = clipCabReal;
             if (clipTvStatReal != null) me.clipEstaticaTV = clipTvStatReal;
+            bool esTv = me.tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo || me.gameObject.name.ToLowerInvariant().StartsWith("tv_0");
+            if (esTv && clipsTvValidos.Count > 0)
+            {
+                me.clipsCanalesTV = clipsTvValidos.ToArray();
+                if (clipTvAnomalia != null) me.clipAnomaliaTV = clipTvAnomalia;
+            }
             EditorUtility.SetDirty(me);
         }
 
         TabletSistemaVR tablet = Object.FindAnyObjectByType<TabletSistemaVR>(FindObjectsInactive.Include);
         if (tablet != null)
         {
-            Undo.RecordObject(tablet, "Asignar Audios Reales Tablet");
+            Undo.RecordObject(tablet, "Asignar Audios Reales y Tiempos Tablet");
             AudioClip clipAcierto = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Model/sonido/sfx_tablet_acierto.wav");
             AudioClip clipProc    = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Model/sonido/sfx_tablet_procesando.wav");
             AudioClip clipFallo   = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Model/sonido/sfx_tablet_fallo.wav");
@@ -455,6 +486,9 @@ public class RepararPuertasVR : EditorWindow
             if (clipProc != null)    tablet.sonidoProcesando = clipProc;
             if (clipFallo != null)   tablet.sonidoFallo = clipFallo;
             if (clipGlitch != null)  tablet.sonidoGlitch = clipGlitch;
+            tablet.duracionInspeccionInicial = 300f;
+            tablet.duracionHoraEnSegundos = 150f;
+            tablet.segundosEntreAnomalias = 38f;
             EditorUtility.SetDirty(tablet);
         }
 
@@ -597,11 +631,15 @@ public class RepararPuertasVR : EditorWindow
             AudioClip clipFlat = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Model/sonido/sfx_deathscreen_flatline.wav");
             AudioClip clipVic = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Model/sonido/sfx_victoria_6am.wav");
             Font fontVt323 = AssetDatabase.LoadAssetAtPath<Font>("Assets/VT323/VT323-Regular.ttf");
+            if (fontVt323 == null)
+                fontVt323 = AssetDatabase.LoadAssetAtPath<Font>("Assets/Model/Russo_One,VT323/VT323/VT323-Regular.ttf");
+            Texture2D texPreacher = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Model/Props/Generados/Preacher_Rostro_Tex.png");
             if (clipScream != null) finalTurno.sonidoScreamer = clipScream;
             if (clipVhs != null) finalTurno.sonidoAlarmaVHS = clipVhs;
             if (clipFlat != null) finalTurno.sonidoFlatline = clipFlat;
             if (clipVic != null) finalTurno.sonidoVictoria6AM = clipVic;
             if (fontVt323 != null) finalTurno.fuenteTerrorVHS = fontVt323;
+            if (texPreacher != null) finalTurno.texRostroPreacher = texPreacher;
             EditorUtility.SetDirty(finalTurno);
         }
 

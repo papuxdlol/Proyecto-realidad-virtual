@@ -10,11 +10,11 @@ public class PuertaAutoCierre : MonoBehaviour
 {
     [Header("Configuración de Giro y Auto-Cierre")]
     public float anguloAbierta = 90f;
-    public float velocidadGiro = 145f;
+    public float velocidadGiro = 155f;
     public float velocidadGiroAnomalia = 48f;
     public float segundosParaCerrarse = 5.5f;
-    public float delayAccion = 0.14f;
-    public float cooldownInteraccion = 0.55f;
+    public float delayAccion = 0.02f;
+    public float cooldownInteraccion = 0.32f;
 
     [Header("Sonidos Reales de Puerta")]
     public AudioSource audioPuerta;
@@ -25,6 +25,7 @@ public class PuertaAutoCierre : MonoBehaviour
 
     [HideInInspector] public bool estaAbierta = false;
     [HideInInspector] public bool abiertaPorAnomalia = false;
+    public bool EstaAgarradaConManoVR => interactorAgarrando != null;
     private bool entreabiertaPorPreacher = false;
 
     private Vector3 puntoBisagraMundial;
@@ -666,7 +667,7 @@ public class PuertaAutoCierre : MonoBehaviour
             Vector3 deltaManoXZ = transformManoAgarrando.position - posManoInicioAgarre;
             deltaManoXZ.y = 0f;
 
-            if (!arrastrandoConManoVR && (duracionAgarre >= 0.16f || deltaManoXZ.magnitude >= 0.045f))
+            if (!arrastrandoConManoVR && (duracionAgarre >= 0.10f || deltaManoXZ.magnitude >= 0.03f))
             {
                 arrastrandoConManoVR = true;
             }
@@ -683,7 +684,7 @@ public class PuertaAutoCierre : MonoBehaviour
                     dirTangenteApertura.Normalize();
 
                 float metrosJalados = Vector3.Dot(deltaManoXZ, dirTangenteApertura);
-                float avanceLinealGrados = metrosJalados * 175f; // ~0.51m de jalón = 90 grados completos
+                float avanceLinealGrados = metrosJalados * 182f; // ~0.49m de jalón = 90 grados completos
 
                 Vector3 vIni = posManoInicioAgarre - puntoBisagraMundial;
                 vIni.y = 0f;
@@ -700,7 +701,7 @@ public class PuertaAutoCierre : MonoBehaviour
                 float magnitudObjetivo = Mathf.Clamp(Mathf.Abs(anguloInicioAgarre) + avanceFinal, 0f, maxGrados);
                 float anguloMetaMano = magnitudObjetivo * signoApertura;
 
-                anguloActual = Mathf.Lerp(anguloActual, anguloMetaMano, 1f - Mathf.Exp(-18f * Time.deltaTime));
+                anguloActual = Mathf.Lerp(anguloActual, anguloMetaMano, 1f - Mathf.Exp(-22f * Time.deltaTime));
                 AplicarAnguloDesdeCerrada(anguloActual);
 
                 if (!sonidoArrastreReproducido && Mathf.Abs(anguloActual - anguloInicioAgarre) > 7.5f)
@@ -730,9 +731,16 @@ public class PuertaAutoCierre : MonoBehaviour
         float objetivo = estaAbierta ? anguloMetaAbierta : 0f;
         float vel = (estaAbierta && abiertaPorAnomalia) ? velocidadGiroAnomalia : (cierreEsAzote && !estaAbierta ? velocidadGiro * 2.2f : velocidadGiro);
 
-        if (Mathf.Abs(anguloActual - objetivo) > 0.05f)
+        if (Mathf.Abs(anguloActual - objetivo) > 0.08f)
         {
-            anguloActual = Mathf.MoveTowards(anguloActual, objetivo, vel * Time.deltaTime);
+            // Desaceleración suave cerca de los topes (bisagra fluida en Quest 2), manteniendo golpe rápido cuando es azote
+            if (cierreEsAzote && !estaAbierta)
+                anguloActual = Mathf.MoveTowards(anguloActual, objetivo, vel * Time.deltaTime);
+            else
+            {
+                float kExp = (estaAbierta && abiertaPorAnomalia) ? 2.4f : 7.8f;
+                anguloActual = Mathf.Lerp(anguloActual, objetivo, 1f - Mathf.Exp(-kExp * Time.deltaTime));
+            }
             AplicarAnguloDesdeCerrada(anguloActual);
 
             if (!estaAbierta && pendienteSonidoCierre && Mathf.Abs(anguloActual) <= 5.0f)
@@ -741,11 +749,11 @@ public class PuertaAutoCierre : MonoBehaviour
                 ReproducirSonidoCierre();
             }
         }
-        else if (!estaAbierta && anguloActual != 0f)
+        else if (Mathf.Abs(anguloActual - objetivo) > 0.001f)
         {
-            anguloActual = 0f;
-            AplicarAnguloDesdeCerrada(0f);
-            if (pendienteSonidoCierre)
+            anguloActual = objetivo;
+            AplicarAnguloDesdeCerrada(anguloActual);
+            if (!estaAbierta && pendienteSonidoCierre)
             {
                 pendienteSonidoCierre = false;
                 ReproducirSonidoCierre();

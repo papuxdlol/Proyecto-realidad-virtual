@@ -13,16 +13,16 @@ public class TabletSistemaVR : MonoBehaviour
     public static TabletSistemaVR Instancia;
 
     [Header("1. Configuración del Turno (11:55 PM -> 06:00 AM)")]
-    public float duracionInspeccionInicial = 40f;
-    public float duracionHoraEnSegundos = 50f;
+    public float duracionInspeccionInicial = 300f;
+    public float duracionHoraEnSegundos = 150f;
     private bool enFaseInspeccion = true;
-    private float tiempoRestanteInspeccion = 40f;
+    private float tiempoRestanteInspeccion = 300f;
     private float relojInterno = 0f;
     private int horaActual = 0;
 
     [Header("2. Generador Automático de Anomalías (Progresión por Hora)")]
-    public float segundosEntreAnomalias = 22f;
-    private float temporizadorAnomalias = 10f;
+    public float segundosEntreAnomalias = 38f;
+    private float temporizadorAnomalias = 14f;
     public List<ObjetoAnomalia> todasLasAnomalias = new List<ObjetoAnomalia>();
 
     [Header("3. Sonidos de la Tablet")]
@@ -37,7 +37,8 @@ public class TabletSistemaVR : MonoBehaviour
 
     [Header("4. Estadísticas del Turno")]
     public int reportesFallidos = 0;
-    public TipoAnomalia ultimoTipoHumanoideAparecido = TipoAnomalia.PureForm;
+    public TipoAnomalia ultimoTipoHumanoideAparecido = TipoAnomalia.Preacher;
+    private bool haAparecidoHumanoideEnTurno = false;
 
     public bool EstaEnInspeccion => enFaseInspeccion;
     public int HoraActual => horaActual;
@@ -159,6 +160,12 @@ public class TabletSistemaVR : MonoBehaviour
     private void Awake()
     {
         Instancia = this;
+
+        // Garantizar el nuevo equilibrio de partida solicitado (5 min de gracia + 15 min de turno) sobre cualquier escena guardada previa
+        if (duracionInspeccionInicial < 290f) duracionInspeccionInicial = 300f;
+        if (duracionHoraEnSegundos < 140f) duracionHoraEnSegundos = 150f;
+        if (segundosEntreAnomalias < 34f) segundosEntreAnomalias = 38f;
+        if (!haAparecidoHumanoideEnTurno) ultimoTipoHumanoideAparecido = TipoAnomalia.Preacher;
 
         InteractorUniversalVR interactorEnTablet = GetComponent<InteractorUniversalVR>();
         if (interactorEnTablet != null)
@@ -545,10 +552,10 @@ public class TabletSistemaVR : MonoBehaviour
 
     private float ObtenerIntervaloAnomaliasPorHora()
     {
-        // Idea 5: Progresión de dificultad por hora (12-2 AM: 22s, 2-4 AM: 17s, 4-6 AM: 13s)
-        if (horaActual < 2) return Mathf.Max(16f, segundosEntreAnomalias);
-        if (horaActual < 4) return Mathf.Max(13f, segundosEntreAnomalias - 5f);
-        return Mathf.Max(10f, segundosEntreAnomalias - 9f);
+        // Progresión de dificultad escalada a turno completo de 15 min (12-2 AM: 38s, 2-4 AM: 30s, 4-6 AM: 23s)
+        if (horaActual < 2) return Mathf.Max(34f, segundosEntreAnomalias);
+        if (horaActual < 4) return Mathf.Max(28f, segundosEntreAnomalias - 8f);
+        return Mathf.Max(22f, segundosEntreAnomalias - 15f);
     }
 
     private bool EsTipoPrioritarioParaHora(TipoAnomalia tipo)
@@ -792,7 +799,10 @@ public class TabletSistemaVR : MonoBehaviour
         ultimoCuartoGenerado = elegida.nombreCuarto;
         ultimoTipoGenerado = (int)elegida.tipoActivoActual;
         if (EsEntidadHumanoide(elegida.tipoActivoActual))
+        {
+            haAparecidoHumanoideEnTurno = true;
             ultimoTipoHumanoideAparecido = elegida.tipoActivoActual;
+        }
 
         ActualizarRelojUI();
         Debug.Log($"[ANOMALÍA ACTIVADA | {horaActual:00}:00 AM | Cat: {categoriaElegida ?? "RNG"}] Cuarto: {ObtenerNombreCuartoEspanol(elegida.nombreCuarto)} ({elegida.nombreCuarto}) | Tipo: {ObtenerNombreTipoEspanol(elegida.tipoActivoActual)} | Objeto: {elegida.name}");
@@ -1083,7 +1093,9 @@ public class TabletSistemaVR : MonoBehaviour
             if (a != null && a.estaActiva && EsEntidadHumanoide(a.tipoActivoActual))
                 return a.tipoActivoActual;
         }
-        return EsEntidadHumanoide(ultimoTipoHumanoideAparecido) ? ultimoTipoHumanoideAparecido : TipoAnomalia.Flawed;
+        return (haAparecidoHumanoideEnTurno && EsEntidadHumanoide(ultimoTipoHumanoideAparecido))
+            ? ultimoTipoHumanoideAparecido
+            : TipoAnomalia.Preacher;
     }
 
     private void EvaluarDerrotaPorAcumulacionOFallos()
@@ -1286,9 +1298,11 @@ public class TabletSistemaVR : MonoBehaviour
 
         if (enFaseInspeccion)
         {
-            int seg = Mathf.CeilToInt(Mathf.Max(0f, tiempoRestanteInspeccion));
+            int totalSeg = Mathf.CeilToInt(Mathf.Max(0f, tiempoRestanteInspeccion));
+            int minRest = totalSeg / 60;
+            int segRest = totalSeg % 60;
             int minutoPrevio = Mathf.Clamp(55 + Mathf.FloorToInt((1f - (tiempoRestanteInspeccion / Mathf.Max(1f, duracionInspeccionInicial))) * 5f), 55, 59);
-            textoRelojHeader.text = $"11:{minutoPrevio:00} PM  ·  Tiempo de gracia ({seg}s)";
+            textoRelojHeader.text = $"11:{minutoPrevio:00} PM  ·  Tiempo de gracia ({minRest}:{segRest:00})";
             textoRelojHeader.color = new Color(0.62f, 0.86f, 1f, 1f);
             ultimoConteoActivasUI = 0;
             return;

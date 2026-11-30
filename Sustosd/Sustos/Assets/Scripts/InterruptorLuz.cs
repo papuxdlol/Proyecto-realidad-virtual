@@ -47,8 +47,8 @@ public class InterruptorLuz : MonoBehaviour
     public AudioClip clipSwitchReal;
 
     [Header("Respuesta y Delay")]
-    public float delayConmutacion = 0.12f;
-    public float cooldownInteraccion = 0.40f;
+    public float delayConmutacion = 0.02f;
+    public float cooldownInteraccion = 0.34f;
 
     [Header("Estado")]
     public bool estaEncendida = true;

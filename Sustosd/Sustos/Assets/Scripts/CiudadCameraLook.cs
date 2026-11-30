@@ -44,19 +44,19 @@ public sealed class CiudadCameraLook : MonoBehaviour
             System.Type tipo = mb.GetType();
             string tn = tipo.Name;
 
-            // 1. Limitar velocidad de caminata continua a ritmo humano interior (1.85 m/s) para evitar mareo vestibular
+            // 1. Velocidad de caminata continua fluida para interior (2.0 m/s) en Meta Quest 2
             if (tn.Contains("MoveProvider"))
             {
                 var propSpeed = tipo.GetProperty("moveSpeed", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
                 if (propSpeed != null && propSpeed.CanRead && propSpeed.CanWrite && propSpeed.PropertyType == typeof(float))
                 {
                     float actual = (float)propSpeed.GetValue(mb, null);
-                    if (actual > 1.90f || actual < 0.8f)
-                        propSpeed.SetValue(mb, 1.85f, null);
+                    if (actual > 2.05f || actual < 1.80f)
+                        propSpeed.SetValue(mb, 2.0f, null);
                 }
             }
 
-            // 2. Activar Snap Turn (45° instantáneo = cero mareo) o Giro Suave moderado (65°/s) según preferencia en Opciones
+            // 2. Activar Snap Turn (45° instantáneo = cero mareo) o Giro Suave pulido (72°/s) según preferencia en Opciones
             var propSmoothTurn = tipo.GetProperty("smoothTurnEnabled", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
             if (propSmoothTurn != null && propSmoothTurn.CanWrite && propSmoothTurn.PropertyType == typeof(bool))
             {
@@ -67,7 +67,7 @@ public sealed class CiudadCameraLook : MonoBehaviour
             {
                 var propTurnSpeed = tipo.GetProperty("turnSpeed", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
                 if (propTurnSpeed != null && propTurnSpeed.CanWrite && propTurnSpeed.PropertyType == typeof(float))
-                    propTurnSpeed.SetValue(mb, 65f, null);
+                    propTurnSpeed.SetValue(mb, 72f, null);
             }
             else if (tn.Contains("SnapTurnProvider"))
             {

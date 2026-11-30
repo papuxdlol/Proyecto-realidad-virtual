@@ -18,9 +18,15 @@ public class InteractorUniversalVR : MonoBehaviour
     public float distanciaMaximaSwitchesYMuebles = 1.80f;
 
     private MonoBehaviour objetivoActual;
+    private Vector3 puntoObjetivoActual;
     private string nombreObjetivo = "";
-    private bool botonVRAnterior = false;
+    private bool botonDerAnterior = false;
+    private bool botonIzqAnterior = false;
     private float ultimoTiempoAccion = -10f;
+
+    private GameObject indicadorEnfoqueObj;
+    private Transform ringIndicadorEnfoque;
+    private UnityEngine.UI.Text txtIndicadorEnfoque;
 
     private InterruptorLuz[] cacheSwitches;
     private CajaFusiblesVR[] cacheFusibles;
@@ -246,9 +252,11 @@ public class InteractorUniversalVR : MonoBehaviour
 
     void Update()
     {
-        if (Time.timeScale == 0f)
+        if (Time.timeScale == 0f || VRPauseMenu.IsMenuOpen || FinalTurnoVR.EstaEnSecuenciaFinal)
         {
             objetivoActual = null;
+            nombreObjetivo = "";
+            ActualizarIndicadorEnfoqueVR(false);
             return;
         }
 
@@ -256,19 +264,144 @@ public class InteractorUniversalVR : MonoBehaviour
         {
             objetivoActual = null;
             nombreObjetivo = "";
-            botonVRAnterior = LeerPulsacionControlesVR();
+            ActualizarIndicadorEnfoqueVR(false);
+            SincronizarEstadoPrevioMandos();
             return;
         }
 
         BuscarObjetoFrenteAlJugador();
+        ActualizarIndicadorEnfoqueVR(objetivoActual != null);
 
         if (objetivoActual != null && DetectarPulsacion())
         {
-            if (Time.unscaledTime - ultimoTiempoAccion >= 0.32f)
+            if (objetivoActual is PuertaAutoCierre pt && pt.EstaAgarradaConManoVR)
+                return;
+
+            // Si el rayo XRI ya está interactuando nativamente con un XRSimpleInteractable (ej. Puerta/Cajón/Switch),
+            // evitar disparar dos veces en el mismo instante al usar el mando VR
+            if (AlgunRayoXRInteractuaNativamenteCon(objetivoActual.transform))
+                return;
+
+            if (Time.unscaledTime - ultimoTiempoAccion >= 0.30f)
             {
                 ultimoTiempoAccion = Time.unscaledTime;
                 EjecutarAccion(objetivoActual);
             }
+        }
+    }
+
+    private void SincronizarEstadoPrevioMandos()
+    {
+        botonDerAnterior = LeerTriggerVR(XRNode.RightHand, XRController.rightHand);
+        botonIzqAnterior = LeerTriggerVR(XRNode.LeftHand, XRController.leftHand);
+    }
+
+    private bool AlgunRayoXRInteractuaNativamenteCon(Transform objTarget)
+    {
+        if (objTarget == null || cacheRayosXR == null) return false;
+        foreach (var ray in cacheRayosXR)
+        {
+            if (ray == null || !ray.isActiveAndEnabled) continue;
+            if (ray.hasSelection) return true;
+            var hovered = ray.interactablesHovered;
+            for (int i = 0; i < hovered.Count; i++)
+            {
+                if (hovered[i] is Component c && (c.transform == objTarget || c.transform.IsChildOf(objTarget) || objTarget.IsChildOf(c.transform)))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private void ActualizarIndicadorEnfoqueVR(bool visible)
+    {
+        if (!CiudadCameraLook.EsVisorVRRealActivo())
+        {
+            if (indicadorEnfoqueObj != null && indicadorEnfoqueObj.activeSelf)
+                indicadorEnfoqueObj.SetActive(false);
+            return;
+        }
+
+        if (!visible || objetivoActual == null)
+        {
+            if (indicadorEnfoqueObj != null && indicadorEnfoqueObj.activeSelf)
+                indicadorEnfoqueObj.SetActive(false);
+            return;
+        }
+
+        if (indicadorEnfoqueObj == null)
+        {
+            indicadorEnfoqueObj = new GameObject("Indicador_Enfoque_VR");
+            indicadorEnfoqueObj.layer = 5;
+
+            GameObject aro = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            aro.name = "Punto_Foco";
+            Destroy(aro.GetComponent<Collider>());
+            aro.transform.SetParent(indicadorEnfoqueObj.transform, false);
+            aro.transform.localScale = Vector3.one * 0.022f;
+            Shader sh = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            MeshRenderer mr = aro.GetComponent<MeshRenderer>();
+            if (mr != null && sh != null)
+            {
+                mr.sharedMaterial = new Material(sh) { color = new Color(0.55f, 0.94f, 0.72f, 0.88f) };
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            ringIndicadorEnfoque = aro.transform;
+
+            GameObject cvObj = new GameObject("Etiqueta_Canvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
+            cvObj.layer = 5;
+            cvObj.transform.SetParent(indicadorEnfoqueObj.transform, false);
+            cvObj.transform.localPosition = new Vector3(0f, 0.055f, 0f);
+            cvObj.transform.localScale = Vector3.one * 0.00075f;
+            Canvas cv = cvObj.GetComponent<Canvas>();
+            cv.renderMode = RenderMode.WorldSpace;
+            cv.sortingOrder = 150;
+            RectTransform rt = cvObj.GetComponent<RectTransform>();
+            rt.sizeDelta = new Vector2(360f, 52f);
+
+            GameObject bgObj = new GameObject("Bg", typeof(RectTransform), typeof(CanvasRenderer), typeof(UnityEngine.UI.Image));
+            bgObj.layer = 5;
+            bgObj.transform.SetParent(cvObj.transform, false);
+            RectTransform rtBg = bgObj.GetComponent<RectTransform>();
+            rtBg.sizeDelta = new Vector2(360f, 44f);
+            UnityEngine.UI.Image imgBg = bgObj.GetComponent<UnityEngine.UI.Image>();
+            imgBg.color = new Color(0.04f, 0.05f, 0.06f, 0.78f);
+            imgBg.raycastTarget = false;
+
+            GameObject txtObj = new GameObject("Txt", typeof(RectTransform), typeof(CanvasRenderer), typeof(UnityEngine.UI.Text));
+            txtObj.layer = 5;
+            txtObj.transform.SetParent(cvObj.transform, false);
+            RectTransform rtTxt = txtObj.GetComponent<RectTransform>();
+            rtTxt.sizeDelta = new Vector2(340f, 44f);
+            txtIndicadorEnfoque = txtObj.GetComponent<UnityEngine.UI.Text>();
+            txtIndicadorEnfoque.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            txtIndicadorEnfoque.fontSize = 22;
+            txtIndicadorEnfoque.fontStyle = FontStyle.Bold;
+            txtIndicadorEnfoque.alignment = TextAnchor.MiddleCenter;
+            txtIndicadorEnfoque.color = new Color(0.75f, 0.96f, 0.82f, 1f);
+            txtIndicadorEnfoque.raycastTarget = false;
+        }
+
+        if (!indicadorEnfoqueObj.activeSelf)
+            indicadorEnfoqueObj.SetActive(true);
+
+        Camera cam = Camera.main;
+        Vector3 haciaCam = cam != null ? (cam.transform.position - puntoObjetivoActual).normalized : Vector3.back;
+        Vector3 metaPos = puntoObjetivoActual + haciaCam * 0.055f;
+        indicadorEnfoqueObj.transform.position = Vector3.Lerp(indicadorEnfoqueObj.transform.position, metaPos, 1f - Mathf.Exp(-24f * Time.unscaledDeltaTime));
+        if (cam != null)
+            indicadorEnfoqueObj.transform.rotation = Quaternion.LookRotation((indicadorEnfoqueObj.transform.position - cam.transform.position).normalized, cam.transform.up);
+
+        if (ringIndicadorEnfoque != null)
+        {
+            float pulso = 1f + Mathf.Sin(Time.unscaledTime * 5f) * 0.14f;
+            ringIndicadorEnfoque.localScale = Vector3.one * (0.020f * pulso);
+        }
+
+        if (txtIndicadorEnfoque != null)
+        {
+            int idxParen = nombreObjetivo.IndexOf(" (");
+            txtIndicadorEnfoque.text = idxParen > 0 ? nombreObjetivo.Substring(0, idxParen) : nombreObjetivo;
         }
     }
 
@@ -325,8 +458,8 @@ public class InteractorUniversalVR : MonoBehaviour
                 if (PuertaAutoCierre.EsObjetoDeHouseCollidersOInvisible(pt.transform)) continue;
 
                 Vector3 posCercana = pt.ObtenerPuntoMasCercano(cam.position);
-                EvaluarCandidato(pt, posCercana, cam, distanciaMaximaPuertas, ref mejorPuntaje, "Puerta");
-                EvaluarCandidato(pt, pt.ObtenerPosicionMundial(), cam, distanciaMaximaPuertas, ref mejorPuntaje, "Puerta");
+                EvaluarCandidato(pt, posCercana, cam, distanciaMaximaPuertas, ref mejorPuntaje, pt.estaAbierta ? "Cerrar / Jalar Puerta" : "Abrir / Jalar Puerta");
+                EvaluarCandidato(pt, pt.ObtenerPosicionMundial(), cam, distanciaMaximaPuertas, ref mejorPuntaje, pt.estaAbierta ? "Cerrar / Jalar Puerta" : "Abrir / Jalar Puerta");
             }
         }
 
@@ -377,22 +510,25 @@ public class InteractorUniversalVR : MonoBehaviour
                     {
                         mejorPuntaje = puntajeRayo;
                         objetivoActual = script;
+                        puntoObjetivoActual = posObjeto;
                         nombreObjetivo = $"{etiqueta} ({script.name})";
                     }
                 }
             }
         }
 
-        // B) Verificar cono frontal de visión de la cámara principal (más estrecho para no seleccionar objetos periféricos lejanos)
+        // B) Verificar cono frontal de visión de la cámara principal (en Quest 2 exige enfoque más directo si no apunta un rayo)
         Vector3 dirHaciaObjeto = (posObjeto - cam.position).normalized;
         float anguloCam = Vector3.Angle(cam.forward, dirHaciaObjeto);
-        if (anguloCam < 28f)
+        float maxAngCam = CiudadCameraLook.EsVisorVRRealActivo() ? 18f : 28f;
+        if (anguloCam < maxAngCam)
         {
             float puntajeCam = distCam + (anguloCam * 0.05f);
             if (puntajeCam < mejorPuntaje)
             {
                 mejorPuntaje = puntajeCam;
                 objetivoActual = script;
+                puntoObjetivoActual = posObjeto;
                 nombreObjetivo = $"{etiqueta} ({script.name})";
             }
         }
@@ -417,48 +553,39 @@ public class InteractorUniversalVR : MonoBehaviour
         if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame)
             return true;
 
-        bool vrPresionado = LeerPulsacionControlesVR();
-        if (vrPresionado && !botonVRAnterior)
-        {
-            botonVRAnterior = true;
-            return true;
-        }
-        botonVRAnterior = vrPresionado;
+        bool derPres = LeerTriggerVR(XRNode.RightHand, XRController.rightHand);
+        bool izqPres = LeerTriggerVR(XRNode.LeftHand, XRController.leftHand);
 
-        return false;
+        bool flancoDer = derPres && !botonDerAnterior;
+        bool flancoIzq = izqPres && !botonIzqAnterior;
+
+        botonDerAnterior = derPres;
+        botonIzqAnterior = izqPres;
+
+        return flancoDer || flancoIzq;
     }
 
-    private bool LeerPulsacionControlesVR()
-    {
-        if (LeerControlesXR(XRNode.RightHand) || LeerControlesXR(XRNode.LeftHand))
-            return true;
-
-        if (LeerNewInputXR(XRController.rightHand) || LeerNewInputXR(XRController.leftHand))
-            return true;
-
-        return false;
-    }
-
-    private bool LeerControlesXR(XRNode mano)
+    private bool LeerTriggerVR(XRNode mano, XRController fallbackCtrl)
     {
         InputDevice dev = InputDevices.GetDeviceAtXRNode(mano);
-        if (!dev.isValid) return false;
-
-        dev.TryGetFeatureValue(CommonUsages.triggerButton, out bool trigger);
-        dev.TryGetFeatureValue(CommonUsages.gripButton, out bool grip);
-        return trigger || grip;
-    }
-
-    private bool LeerNewInputXR(XRController ctrl)
-    {
-        if (ctrl == null) return false;
-        foreach (var control in ctrl.allControls)
+        if (dev.isValid)
         {
-            if (control is UnityEngine.InputSystem.Controls.ButtonControl btn)
+            if (dev.TryGetFeatureValue(CommonUsages.triggerButton, out bool trigger) && trigger)
+                return true;
+            if (dev.TryGetFeatureValue(CommonUsages.trigger, out float trigVal) && trigVal > 0.72f)
+                return true;
+        }
+
+        if (fallbackCtrl != null)
+        {
+            foreach (var control in fallbackCtrl.allControls)
             {
-                string n = btn.name.ToLowerInvariant();
-                if ((n.Contains("trigger") || n.Contains("grip") || n.Contains("select")) && btn.isPressed)
-                    return true;
+                if (control is UnityEngine.InputSystem.Controls.ButtonControl btn)
+                {
+                    string n = btn.name.ToLowerInvariant();
+                    if (n.Contains("trigger") && btn.isPressed)
+                        return true;
+                }
             }
         }
         return false;

@@ -820,7 +820,9 @@ public class ObjetoAnomalia : MonoBehaviour
                 rRostro = r;
                 Texture texExistente = texRostroOverride != null
                     ? texRostroOverride
-                    : (r.sharedMaterial != null ? r.sharedMaterial.mainTexture : null);
+                    : (r.sharedMaterial != null
+                        ? (r.sharedMaterial.GetTexture("_BaseMap") ?? r.sharedMaterial.mainTexture)
+                        : null);
 
                 if (materialRostroPreacher == null || materialRostroPreacher.shader != shUnlit || texRostroOverride != null)
                 {
