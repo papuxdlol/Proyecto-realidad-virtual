@@ -2795,10 +2795,21 @@ public class ObjetoAnomalia : MonoBehaviour
     {
         Vector3 centroVisual = miRenderer != null ? miRenderer.bounds.center : transform.position;
         float pisoY = ObtenerAlturaPisoSegura(centroVisual, nombreCuarto);
-        if (Physics.Raycast(centroVisual + Vector3.up * 0.15f, Vector3.down, out RaycastHit hitPiso, 2.2f, ~0, QueryTriggerInteraction.Ignore))
+        RaycastHit[] hitsPiso = Physics.RaycastAll(centroVisual + Vector3.up * 0.25f, Vector3.down, 2.5f, ~0, QueryTriggerInteraction.Ignore);
+        System.Array.Sort(hitsPiso, (a, b) => a.distance.CompareTo(b.distance));
+        for (int i = 0; i < hitsPiso.Length; i++)
         {
-            if (hitPiso.point.y >= pisoY - 0.03f)
-                pisoY = hitPiso.point.y;
+            Collider cp = hitsPiso[i].collider;
+            if (cp == null || cp.isTrigger) continue;
+            Transform pt = cp.transform;
+            if (pt == transform || pt.IsChildOf(transform)) continue;
+            string pn = pt.name;
+            if (pn.Contains("Collider_Mueble") || pn.StartsWith("Collider_L_") || pn.Contains("Hitbox")) continue;
+            if (hitsPiso[i].point.y >= pisoY - 0.03f)
+            {
+                pisoY = hitsPiso[i].point.y;
+                break;
+            }
         }
 
         if (rastroDisplacementActual == null)

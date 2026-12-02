@@ -248,7 +248,7 @@ public class Bloque1AnomaliasInteractivasVR : MonoBehaviour
                     bool esMuro = cn.StartsWith("colliders") || (ct.parent != null && ct.parent.name == "House_Colliders");
                     if (!esMuro) continue;
 
-                    Vector3 candidatoPos = hits[h].point + hits[h].normal * 0.018f;
+                    Vector3 candidatoPos = hits[h].point + hits[h].normal * 0.005f;
                     Quaternion candidatoRot = Quaternion.LookRotation(-hits[h].normal, Vector3.up);
 
                     // Verificar en una caja de 0.76m x 0.58m x 0.18m frente a la pared que no choque con ventanas, switches, puertas ni muebles
@@ -304,7 +304,7 @@ public class Bloque1AnomaliasInteractivasVR : MonoBehaviour
             MeshRenderer mrMarco = objCuadro.GetComponent<MeshRenderer>();
             if (mrMarco == null) mrMarco = objCuadro.AddComponent<MeshRenderer>();
             mrMarco.sharedMaterial = matMarco;
-            objCuadro.transform.localScale = new Vector3(0.72f, 0.54f, 0.025f);
+            objCuadro.transform.localScale = new Vector3(0.72f, 0.54f, 0.008f);
 
             // Lienzo frontal con la pintura
             Transform lienzoT = objCuadro.transform.Find("Lienzo_Pintura");
@@ -326,7 +326,7 @@ public class Bloque1AnomaliasInteractivasVR : MonoBehaviour
                 objLienzo = lienzoT.gameObject;
             }
 
-            objLienzo.transform.localPosition = new Vector3(0f, 0f, -0.55f);
+            objLienzo.transform.localPosition = new Vector3(0f, 0f, -0.508f);
             objLienzo.transform.localRotation = Quaternion.identity;
             objLienzo.transform.localScale = new Vector3(0.88f, 0.86f, 1f);
 
@@ -559,44 +559,116 @@ public class Bloque1AnomaliasInteractivasVR : MonoBehaviour
         return aud;
     }
 
+    private static Material matCarcasaRelojOculta;
+
     private static TextMeshPro AsegurarDisplayLEDDespertador(Transform relojTransform, MeshRenderer mr)
     {
-        Transform ledT = relojTransform.Find("Display_LED_Hora_VR");
+        Transform antiguoHijo = relojTransform.Find("Display_LED_Hora_VR");
+        if (antiguoHijo != null)
+        {
+            if (Application.isPlaying) Destroy(antiguoHijo.gameObject);
+            else DestroyImmediate(antiguoHijo.gameObject);
+        }
+
+        // Ocultar la textura "12:53" pintada en el reloj original de House.fbx con carcasa mate oscura limpia
+        if (mr != null)
+        {
+            if (matCarcasaRelojOculta == null)
+            {
+                Shader sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                matCarcasaRelojOculta = new Material(sh)
+                {
+                    name = "Mat_Carcasa_Reloj_VR",
+                    color = new Color(0.07f, 0.075f, 0.085f, 1f)
+                };
+                matCarcasaRelojOculta.SetColor("_BaseColor", new Color(0.07f, 0.075f, 0.085f, 1f));
+                if (matCarcasaRelojOculta.HasProperty("_Smoothness"))
+                    matCarcasaRelojOculta.SetFloat("_Smoothness", 0.28f);
+            }
+            mr.sharedMaterial = matCarcasaRelojOculta;
+        }
+
+        GameObject contenedorRelojes = GameObject.Find("Contenedor_Displays_Relojes_VR");
+        if (contenedorRelojes == null)
+            contenedorRelojes = new GameObject("Contenedor_Displays_Relojes_VR");
+        contenedorRelojes.transform.position = Vector3.zero;
+        contenedorRelojes.transform.rotation = Quaternion.identity;
+        contenedorRelojes.transform.localScale = Vector3.one;
+
+        // En House.fbx, la cara frontal de Alarm_clock / Alarm_clock_01 mira exactamente hacia -Y local
+        Bounds b = mr != null ? mr.bounds : new Bounds(relojTransform.position, Vector3.one * 0.14f);
+        string nombreNodo = $"Display_{relojTransform.gameObject.name.Trim()}_{Mathf.RoundToInt(b.center.x * 100f)}_{Mathf.RoundToInt(b.center.y * 100f)}_{Mathf.RoundToInt(b.center.z * 100f)}";
+        Transform ledT = contenedorRelojes.transform.Find(nombreNodo);
         GameObject ledObj;
         if (ledT == null)
         {
-            ledObj = new GameObject("Display_LED_Hora_VR");
-            ledObj.transform.SetParent(relojTransform, true);
+            ledObj = new GameObject(nombreNodo);
+            ledObj.transform.SetParent(contenedorRelojes.transform, false);
         }
         else
         {
             ledObj = ledT.gameObject;
         }
 
-        Bounds b = mr != null ? mr.bounds : new Bounds(relojTransform.position, Vector3.one * 0.14f);
-        Vector3 centroCuarto = new Vector3(14.5f, b.center.y, -3.0f);
-        Vector3 haciaFrente = (centroCuarto - b.center);
-        haciaFrente.y = 0f;
-        if (haciaFrente.sqrMagnitude < 0.001f) haciaFrente = Vector3.forward;
-        haciaFrente.Normalize();
+        Vector3 dirFrente = relojTransform.TransformVector(Vector3.down);
+        dirFrente.y = 0f;
+        if (dirFrente.sqrMagnitude < 0.001f) dirFrente = Vector3.forward;
+        dirFrente.Normalize();
 
-        ledObj.transform.position = b.center + haciaFrente * (Mathf.Max(b.extents.x, b.extents.z) + 0.012f) + Vector3.up * 0.01f;
-        ledObj.transform.rotation = Quaternion.LookRotation(-haciaFrente, Vector3.up);
+        if (Physics.Raycast(b.center, dirFrente, 0.28f, ~0, QueryTriggerInteraction.Ignore) &&
+            !Physics.Raycast(b.center, -dirFrente, 0.28f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            dirFrente = -dirFrente;
+        }
 
-        Vector3 ls = relojTransform.lossyScale;
-        float sx = Mathf.Abs(ls.x) > 0.0001f ? 1f / Mathf.Abs(ls.x) : 1f;
-        float sy = Mathf.Abs(ls.y) > 0.0001f ? 1f / Mathf.Abs(ls.y) : 1f;
-        float sz = Mathf.Abs(ls.z) > 0.0001f ? 1f / Mathf.Abs(ls.z) : 1f;
-        ledObj.transform.localScale = new Vector3(sx, sy, sz);
+        Vector3 dirArriba = relojTransform.TransformVector(Vector3.forward);
+        if (dirArriba.y < 0.2f || dirArriba.sqrMagnitude < 0.001f)
+            dirArriba = Vector3.up;
+        dirArriba.Normalize();
+
+        MeshFilter mf = relojTransform.GetComponent<MeshFilter>();
+        Vector3 posCaraFrontal;
+        if (mf != null && mf.sharedMesh != null)
+        {
+            Bounds lb = mf.sharedMesh.bounds;
+            posCaraFrontal = relojTransform.TransformPoint(new Vector3(lb.center.x, lb.min.y * 0.90f, lb.center.z)) + dirFrente * 0.004f;
+        }
+        else
+        {
+            posCaraFrontal = b.center + dirFrente * (Mathf.Min(b.extents.x, b.extents.z) + 0.004f);
+        }
+
+        ledObj.transform.position = posCaraFrontal;
+        ledObj.transform.rotation = Quaternion.LookRotation(-dirFrente, dirArriba);
+        ledObj.transform.localScale = Vector3.one;
+
+        Transform placaT = ledObj.transform.Find("Pantalla_LED_Negra");
+        if (placaT == null)
+        {
+            GameObject placa = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            placa.name = "Pantalla_LED_Negra";
+            Collider colP = placa.GetComponent<Collider>();
+            if (colP != null) { if (Application.isPlaying) Destroy(colP); else DestroyImmediate(colP); }
+            placa.transform.SetParent(ledObj.transform, false);
+            placa.transform.localPosition = new Vector3(0f, 0f, 0.0015f);
+            placa.transform.localScale = new Vector3(0.098f, 0.046f, 0.0025f);
+            Shader shLedBg = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Standard");
+            MeshRenderer mrPlaca = placa.GetComponent<MeshRenderer>();
+            if (mrPlaca != null)
+            {
+                mrPlaca.sharedMaterial = new Material(shLedBg) { color = new Color(0.015f, 0.018f, 0.020f, 1f) };
+                mrPlaca.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+        }
 
         TextMeshPro tmp = ledObj.GetComponent<TextMeshPro>();
         if (tmp == null) tmp = ledObj.AddComponent<TextMeshPro>();
 
         RectTransform rt = tmp.GetComponent<RectTransform>();
-        if (rt != null) rt.sizeDelta = new Vector2(0.22f, 0.10f);
+        if (rt != null) rt.sizeDelta = new Vector2(0.090f, 0.042f);
 
         tmp.text = "12:00";
-        tmp.fontSize = 0.55f;
+        tmp.fontSize = 0.24f;
         tmp.alignment = TextAlignmentOptions.Center;
         tmp.color = new Color(0.22f, 0.95f, 0.42f, 0.95f);
         return tmp;

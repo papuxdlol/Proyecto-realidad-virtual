@@ -262,6 +262,9 @@ public sealed class HorrorMainMenu : MonoBehaviour
     private InputDevice leftHandVr;
     private InputDevice rightHandVr;
     private float cooldownNavStickVr = 0f;
+    private Camera xrCameraRef;
+    private float horaCreacionMenuVr = -1f;
+    private bool menuVrRecentradoTrasArranque = false;
 
     private void Awake()
     {
@@ -301,6 +304,7 @@ public sealed class HorrorMainMenu : MonoBehaviour
 
     private void ConfigurarRayosMenuVR()
     {
+        CiudadCameraLook.NormalizarInteractoresYCalloutsQuest2();
         foreach (XRRayInteractor ray in FindObjectsByType<XRRayInteractor>(FindObjectsInactive.Include))
         {
             if (ray == null) continue;
@@ -315,6 +319,9 @@ public sealed class HorrorMainMenu : MonoBehaviour
         if (vrMenuCanvas == null && XRSettings.isDeviceActive)
             TryCreateVrMenu();
 
+        if (vrMenuCanvas != null && XRSettings.isDeviceActive)
+            RecentrarMenuVrSiEsNecesario();
+
         if (vrClockDigitalTime != null)
             UpdateVrClock();
 
@@ -328,6 +335,37 @@ public sealed class HorrorMainMenu : MonoBehaviour
         {
             float p = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Time.unscaledTime - sectionOpenedAt) / 0.22f));
             vrSimpleGroup.alpha = p;
+        }
+    }
+
+    private void RecentrarMenuVrSiEsNecesario()
+    {
+        if (xrCameraRef == null)
+            xrCameraRef = vrMenuCanvas.worldCamera != null ? vrMenuCanvas.worldCamera : (Camera.main != null ? Camera.main : FindAnyObjectByType<Camera>());
+        if (xrCameraRef == null) return;
+
+        Vector3 camFwd = xrCameraRef.transform.forward;
+        camFwd.y = 0f;
+        if (camFwd.sqrMagnitude < 0.001f) return;
+        camFwd.Normalize();
+
+        Vector3 metaPos = xrCameraRef.transform.position + camFwd * 1.95f;
+        metaPos.y = xrCameraRef.transform.position.y - 0.04f;
+        Quaternion metaRot = Quaternion.LookRotation(camFwd, Vector3.up);
+
+        if (!menuVrRecentradoTrasArranque && Time.unscaledTime - horaCreacionMenuVr >= 0.28f)
+        {
+            menuVrRecentradoTrasArranque = true;
+            vrMenuCanvas.transform.SetPositionAndRotation(metaPos, metaRot);
+            return;
+        }
+
+        Vector3 haciaMenu = vrMenuCanvas.transform.position - xrCameraRef.transform.position;
+        haciaMenu.y = 0f;
+        if (haciaMenu.sqrMagnitude < 0.01f || Vector3.Angle(camFwd, haciaMenu.normalized) > 62f)
+        {
+            vrMenuCanvas.transform.position = Vector3.Lerp(vrMenuCanvas.transform.position, metaPos, Time.unscaledDeltaTime * 5.5f);
+            vrMenuCanvas.transform.rotation = Quaternion.Slerp(vrMenuCanvas.transform.rotation, metaRot, Time.unscaledDeltaTime * 5.5f);
         }
     }
 
@@ -508,6 +546,9 @@ public sealed class HorrorMainMenu : MonoBehaviour
         canvas.worldCamera = xrCamera;
         canvas.sortingOrder = 100;
         vrMenuCanvas = canvas;
+        xrCameraRef = xrCamera;
+        horaCreacionMenuVr = Time.unscaledTime;
+        menuVrRecentradoTrasArranque = false;
 
         CanvasScaler scaler = canvasObject.GetComponent<CanvasScaler>();
         scaler.dynamicPixelsPerUnit = 10f;

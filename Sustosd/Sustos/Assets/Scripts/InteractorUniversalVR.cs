@@ -15,11 +15,13 @@ public class InteractorUniversalVR : MonoBehaviour
 
     [Header("Distancias Realistas de Interacción (Rango de Usuario)")]
     public float distanciaMaximaPuertas = 2.05f;
-    public float distanciaMaximaSwitchesYMuebles = 1.80f;
+    public float distanciaMaximaSwitchesYMuebles = 2.10f;
+    public float distanciaMaximaTelevisores = 2.60f;
 
     private MonoBehaviour objetivoActual;
     private Vector3 puntoObjetivoActual;
     private string nombreObjetivo = "";
+    private bool manoObjetivoEsIzquierda = false;
     private bool botonDerAnterior = false;
     private bool botonIzqAnterior = false;
     private float ultimoTiempoAccion = -10f;
@@ -32,7 +34,7 @@ public class InteractorUniversalVR : MonoBehaviour
     private CajaFusiblesVR[] cacheFusibles;
     private PuertaAutoCierre[] cachePuertas;
     private InteractivoMuebleYElectronicoVR[] cacheMueblesYElectronicos;
-    private XRRayInteractor[] cacheRayosXR;
+    private readonly List<XRBaseInteractor> cacheInteractorsMano = new List<XRBaseInteractor>();
 
     void Awake()
     {
@@ -158,7 +160,10 @@ public class InteractorUniversalVR : MonoBehaviour
                 continue;
 
             // Si el impacto es en el collider del mueble justo pegado a su propia puerta/cajón/TV (nunca aplica a muros ni switches), no auto-bloquear
-            if (tc.name == "Collider_Mueble_Solido" && Vector3.Distance(hits[i].point, destinoOriginal) < 0.35f)
+            if ((tc.name.StartsWith("Collider_Mueble") || tc.name.StartsWith("Collider_L_") ||
+                 tc.name.StartsWith("colliders_0", System.StringComparison.OrdinalIgnoreCase) ||
+                 (tc.parent != null && tc.parent.name == "Contenedor_Colliders_Muebles_VR")) &&
+                Vector3.Distance(hits[i].point, destinoOriginal) < 0.85f)
                 continue;
 
             return true;
@@ -228,6 +233,15 @@ public class InteractorUniversalVR : MonoBehaviour
                 {
                     t.gameObject.AddComponent<InteractivoMuebleYElectronicoVR>();
                 }
+                continue;
+            }
+
+            if (n.StartsWith("light_switch") && !PuertaAutoCierre.EsObjetoDeHouseCollidersOInvisible(t))
+            {
+                if (t.GetComponent<InterruptorLuz>() == null)
+                {
+                    t.gameObject.AddComponent<InterruptorLuz>();
+                }
             }
         }
     }
@@ -247,7 +261,38 @@ public class InteractorUniversalVR : MonoBehaviour
         }
         cachePuertas = puertasVisibles.ToArray();
 
-        cacheRayosXR = FindObjectsByType<XRRayInteractor>(FindObjectsInactive.Include);
+        cacheInteractorsMano.Clear();
+        foreach (XRBaseInteractor inter in FindObjectsByType<XRBaseInteractor>(FindObjectsInactive.Include))
+        {
+            if (inter == null) continue;
+            string tn = inter.GetType().Name.ToLowerInvariant();
+            string gn = inter.gameObject.name.ToLowerInvariant();
+            if (inter is XRSocketInteractor || tn.Contains("socket") || tn.Contains("poke") || tn.Contains("direct") ||
+                gn.Contains("poke") || gn.Contains("socket"))
+                continue;
+            cacheInteractorsMano.Add(inter);
+        }
+    }
+
+    private static Transform ObtenerOrigenRayoInteractor(XRBaseInteractor inter, out bool esManoIzquierda)
+    {
+        string ruta = inter.gameObject.name.ToLowerInvariant();
+        if (inter.transform.parent != null)
+            ruta += " " + inter.transform.parent.name.ToLowerInvariant();
+        esManoIzquierda = ruta.Contains("left") || ruta.Contains("izq");
+
+        if (inter is XRRayInteractor ray && ray.rayOriginTransform != null)
+            return ray.rayOriginTransform;
+
+        var flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var pRay = inter.GetType().GetProperty("rayOriginTransform", flags);
+        if (pRay != null && pRay.GetValue(inter, null) is Transform trRay && trRay != null)
+            return trRay;
+
+        Transform hijoRay = inter.transform.Find("Ray Origin");
+        if (hijoRay != null) return hijoRay;
+
+        return inter.transform;
     }
 
     void Update()
@@ -277,11 +322,6 @@ public class InteractorUniversalVR : MonoBehaviour
             if (objetivoActual is PuertaAutoCierre pt && pt.EstaAgarradaConManoVR)
                 return;
 
-            // Si el rayo XRI ya está interactuando nativamente con un XRSimpleInteractable (ej. Puerta/Cajón/Switch),
-            // evitar disparar dos veces en el mismo instante al usar el mando VR
-            if (AlgunRayoXRInteractuaNativamenteCon(objetivoActual.transform))
-                return;
-
             if (Time.unscaledTime - ultimoTiempoAccion >= 0.30f)
             {
                 ultimoTiempoAccion = Time.unscaledTime;
@@ -294,23 +334,6 @@ public class InteractorUniversalVR : MonoBehaviour
     {
         botonDerAnterior = LeerTriggerVR(XRNode.RightHand, XRController.rightHand);
         botonIzqAnterior = LeerTriggerVR(XRNode.LeftHand, XRController.leftHand);
-    }
-
-    private bool AlgunRayoXRInteractuaNativamenteCon(Transform objTarget)
-    {
-        if (objTarget == null || cacheRayosXR == null) return false;
-        foreach (var ray in cacheRayosXR)
-        {
-            if (ray == null || !ray.isActiveAndEnabled) continue;
-            if (ray.hasSelection) return true;
-            var hovered = ray.interactablesHovered;
-            for (int i = 0; i < hovered.Count; i++)
-            {
-                if (hovered[i] is Component c && (c.transform == objTarget || c.transform.IsChildOf(objTarget) || objTarget.IsChildOf(c.transform)))
-                    return true;
-            }
-        }
-        return false;
     }
 
     private void ActualizarIndicadorEnfoqueVR(bool visible)
@@ -332,10 +355,11 @@ public class InteractorUniversalVR : MonoBehaviour
         if (indicadorEnfoqueObj == null)
         {
             indicadorEnfoqueObj = new GameObject("Indicador_Enfoque_VR");
-            indicadorEnfoqueObj.layer = 5;
+            indicadorEnfoqueObj.layer = 0;
 
             GameObject aro = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             aro.name = "Punto_Foco";
+            aro.layer = 0;
             Destroy(aro.GetComponent<Collider>());
             aro.transform.SetParent(indicadorEnfoqueObj.transform, false);
             aro.transform.localScale = Vector3.one * 0.022f;
@@ -349,7 +373,7 @@ public class InteractorUniversalVR : MonoBehaviour
             ringIndicadorEnfoque = aro.transform;
 
             GameObject cvObj = new GameObject("Etiqueta_Canvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
-            cvObj.layer = 5;
+            cvObj.layer = 0;
             cvObj.transform.SetParent(indicadorEnfoqueObj.transform, false);
             cvObj.transform.localPosition = new Vector3(0f, 0.055f, 0f);
             cvObj.transform.localScale = Vector3.one * 0.00075f;
@@ -360,7 +384,7 @@ public class InteractorUniversalVR : MonoBehaviour
             rt.sizeDelta = new Vector2(360f, 52f);
 
             GameObject bgObj = new GameObject("Bg", typeof(RectTransform), typeof(CanvasRenderer), typeof(UnityEngine.UI.Image));
-            bgObj.layer = 5;
+            bgObj.layer = 0;
             bgObj.transform.SetParent(cvObj.transform, false);
             RectTransform rtBg = bgObj.GetComponent<RectTransform>();
             rtBg.sizeDelta = new Vector2(360f, 44f);
@@ -369,7 +393,7 @@ public class InteractorUniversalVR : MonoBehaviour
             imgBg.raycastTarget = false;
 
             GameObject txtObj = new GameObject("Txt", typeof(RectTransform), typeof(CanvasRenderer), typeof(UnityEngine.UI.Text));
-            txtObj.layer = 5;
+            txtObj.layer = 0;
             txtObj.transform.SetParent(cvObj.transform, false);
             RectTransform rtTxt = txtObj.GetComponent<RectTransform>();
             rtTxt.sizeDelta = new Vector2(340f, 44f);
@@ -410,12 +434,37 @@ public class InteractorUniversalVR : MonoBehaviour
         if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
             return true;
 
-        if (cacheRayosXR != null)
+        Canvas canvasTablet = null;
+        if (TabletSistemaVR.Instancia != null && TabletSistemaVR.Instancia.gameObject.activeInHierarchy)
+            canvasTablet = TabletSistemaVR.Instancia.GetComponentInChildren<Canvas>(false);
+
+        for (int i = 0; i < cacheInteractorsMano.Count; i++)
         {
-            foreach (var ray in cacheRayosXR)
+            XRBaseInteractor inter = cacheInteractorsMano[i];
+            if (inter == null || !inter.isActiveAndEnabled) continue;
+            if (inter is XRRayInteractor ray && ray.TryGetCurrentUIRaycastResult(out RaycastResult res) && res.isValid)
+                return true;
+
+            if (canvasTablet != null && canvasTablet.isActiveAndEnabled)
             {
-                if (ray != null && ray.isActiveAndEnabled && ray.TryGetCurrentUIRaycastResult(out RaycastResult res) && res.isValid)
-                    return true;
+                Transform rayOrigin = ObtenerOrigenRayoInteractor(inter, out _);
+                Ray r = new Ray(rayOrigin.position, rayOrigin.forward);
+                Plane planoTab = new Plane(-canvasTablet.transform.forward, canvasTablet.transform.position);
+                if (planoTab.Raycast(r, out float dist) && dist > 0.05f && dist < 3.0f)
+                {
+                    RectTransform rtTab = canvasTablet.transform as RectTransform;
+                    if (rtTab != null)
+                    {
+                        Vector3 localHit = rtTab.InverseTransformPoint(r.GetPoint(dist));
+                        Rect rectTab = rtTab.rect;
+                        rectTab.xMin -= 24f;
+                        rectTab.xMax += 24f;
+                        rectTab.yMin -= 24f;
+                        rectTab.yMax += 24f;
+                        if (rectTab.Contains(new Vector2(localHit.x, localHit.y)))
+                            return true;
+                    }
+                }
             }
         }
         return false;
@@ -423,6 +472,7 @@ public class InteractorUniversalVR : MonoBehaviour
 
     private void BuscarObjetoFrenteAlJugador()
     {
+        MonoBehaviour objetivoPrevio = objetivoActual;
         objetivoActual = null;
         nombreObjetivo = "";
 
@@ -437,7 +487,7 @@ public class InteractorUniversalVR : MonoBehaviour
             foreach (var sw in cacheSwitches)
             {
                 if (sw == null || !sw.isActiveAndEnabled) continue;
-                EvaluarCandidato(sw, sw.ObtenerPosicionMundial(), cam, distanciaMaximaSwitchesYMuebles, ref mejorPuntaje, "Switch de Luz");
+                EvaluarCandidato(sw, sw.ObtenerPuntoFrontalInteraccion(), cam, distanciaMaximaSwitchesYMuebles, objetivoPrevio, ref mejorPuntaje, "Switch de Luz");
             }
         }
 
@@ -446,7 +496,7 @@ public class InteractorUniversalVR : MonoBehaviour
             foreach (var cf in cacheFusibles)
             {
                 if (cf == null || !cf.isActiveAndEnabled) continue;
-                EvaluarCandidato(cf, ObtenerCentroReal(cf.transform), cam, distanciaMaximaPuertas, ref mejorPuntaje, "Caja de Fusibles");
+                EvaluarCandidato(cf, ObtenerCentroReal(cf.transform), cam, distanciaMaximaPuertas, objetivoPrevio, ref mejorPuntaje, "Caja de Fusibles");
             }
         }
 
@@ -458,8 +508,8 @@ public class InteractorUniversalVR : MonoBehaviour
                 if (PuertaAutoCierre.EsObjetoDeHouseCollidersOInvisible(pt.transform)) continue;
 
                 Vector3 posCercana = pt.ObtenerPuntoMasCercano(cam.position);
-                EvaluarCandidato(pt, posCercana, cam, distanciaMaximaPuertas, ref mejorPuntaje, pt.estaAbierta ? "Cerrar / Jalar Puerta" : "Abrir / Jalar Puerta");
-                EvaluarCandidato(pt, pt.ObtenerPosicionMundial(), cam, distanciaMaximaPuertas, ref mejorPuntaje, pt.estaAbierta ? "Cerrar / Jalar Puerta" : "Abrir / Jalar Puerta");
+                EvaluarCandidato(pt, posCercana, cam, distanciaMaximaPuertas, objetivoPrevio, ref mejorPuntaje, pt.estaAbierta ? "Cerrar / Jalar Puerta" : "Abrir / Jalar Puerta");
+                EvaluarCandidato(pt, pt.ObtenerPosicionMundial(), cam, distanciaMaximaPuertas, objetivoPrevio, ref mejorPuntaje, pt.estaAbierta ? "Cerrar / Jalar Puerta" : "Abrir / Jalar Puerta");
             }
         }
 
@@ -468,13 +518,19 @@ public class InteractorUniversalVR : MonoBehaviour
             foreach (var me in cacheMueblesYElectronicos)
             {
                 if (me == null || !me.isActiveAndEnabled) continue;
+                float rangoMueble = (me.tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo ||
+                                     me.tipoInteractivo == TipoInteractivoCasa.RadioSonido)
+                    ? distanciaMaximaTelevisores
+                    : distanciaMaximaSwitchesYMuebles;
                 Vector3 posCercana = me.ObtenerPuntoMasCercano(cam.position);
-                EvaluarCandidato(me, posCercana, cam, distanciaMaximaSwitchesYMuebles, ref mejorPuntaje, me.ObtenerEtiquetaHUD());
+                string etiquetaMe = me.ObtenerEtiquetaHUD();
+                EvaluarCandidato(me, posCercana, cam, rangoMueble, objetivoPrevio, ref mejorPuntaje, etiquetaMe);
+                EvaluarCandidato(me, me.ObtenerPosicionMundial(), cam, rangoMueble, objetivoPrevio, ref mejorPuntaje, etiquetaMe);
             }
         }
     }
 
-    private void EvaluarCandidato(MonoBehaviour script, Vector3 posObjeto, Transform cam, float rangoMax, ref float mejorPuntaje, string etiqueta)
+    private void EvaluarCandidato(MonoBehaviour script, Vector3 posObjeto, Transform cam, float rangoMax, MonoBehaviour objetivoPrevio, ref float mejorPuntaje, string etiqueta)
     {
         InterruptorLuz swCand = script as InterruptorLuz;
         if (swCand != null && !swCand.EstaDelLadoFrontal(cam.position))
@@ -484,51 +540,58 @@ public class InteractorUniversalVR : MonoBehaviour
             return;
 
         float distCam = Vector3.Distance(cam.position, posObjeto);
+        float bonusEstabilidad = (script == objetivoPrevio) ? -0.08f : 0f;
+        bool hayRayosActivos = false;
 
-        // A) Verificar si alguno de los rayos de los mandos VR apunta hacia el objeto (con línea de visión libre sin muros)
-        if (cacheRayosXR != null)
+        // A) Verificar si alguno de los rayos de los mandos VR apunta con precisión (<10.5°) hacia el objeto
+        for (int i = 0; i < cacheInteractorsMano.Count; i++)
         {
-            foreach (var ray in cacheRayosXR)
+            XRBaseInteractor inter = cacheInteractorsMano[i];
+            if (inter == null || !inter.isActiveAndEnabled) continue;
+            hayRayosActivos = true;
+
+            Transform rayOrigin = ObtenerOrigenRayoInteractor(inter, out bool esIzq);
+            float distMano = Vector3.Distance(rayOrigin.position, posObjeto);
+            if (distMano > rangoMax) continue;
+
+            if (swCand != null && !swCand.EstaDelLadoFrontal(rayOrigin.position))
+                continue;
+
+            if (!TieneLineaDeVisionDirecta(rayOrigin.position, posObjeto, script != null ? script.transform : null))
+                continue;
+
+            Vector3 dirDesdeMano = (posObjeto - rayOrigin.position).normalized;
+            float anguloRayo = Vector3.Angle(rayOrigin.forward, dirDesdeMano);
+            if (anguloRayo < 10.5f)
             {
-                if (ray == null || !ray.isActiveAndEnabled) continue;
-                Transform rayOrigin = ray.rayOriginTransform != null ? ray.rayOriginTransform : ray.transform;
-                float distMano = Vector3.Distance(rayOrigin.position, posObjeto);
-                if (distMano > rangoMax) continue;
-
-                if (swCand != null && !swCand.EstaDelLadoFrontal(rayOrigin.position))
-                    continue;
-
-                if (!TieneLineaDeVisionDirecta(rayOrigin.position, posObjeto, script != null ? script.transform : null))
-                    continue;
-
-                Vector3 dirDesdeMano = (posObjeto - rayOrigin.position).normalized;
-                float anguloRayo = Vector3.Angle(rayOrigin.forward, dirDesdeMano);
-                if (anguloRayo < 22f)
+                float puntajeRayo = distMano * 0.55f + (anguloRayo * 0.045f) + bonusEstabilidad;
+                if (puntajeRayo < mejorPuntaje)
                 {
-                    float puntajeRayo = distMano * 0.6f + (anguloRayo * 0.04f);
-                    if (puntajeRayo < mejorPuntaje)
-                    {
-                        mejorPuntaje = puntajeRayo;
-                        objetivoActual = script;
-                        puntoObjetivoActual = posObjeto;
-                        nombreObjetivo = $"{etiqueta} ({script.name})";
-                    }
+                    mejorPuntaje = puntajeRayo;
+                    objetivoActual = script;
+                    puntoObjetivoActual = posObjeto;
+                    manoObjetivoEsIzquierda = esIzq;
+                    nombreObjetivo = $"{etiqueta} ({script.name})";
                 }
             }
         }
 
-        // B) Verificar cono frontal de visión de la cámara principal (en Quest 2 exige enfoque más directo si no apunta un rayo)
+        // B) En Meta Quest 2 con rayos de mano activos, no activar objetos por mirar con la cabeza para evitar parpadeos
+        bool visorReal = CiudadCameraLook.EsVisorVRRealActivo();
+        float maxAngCam = (visorReal && hayRayosActivos) ? 0f : (visorReal ? 14f : 28f);
+        if (maxAngCam <= 0f) return;
+
         Vector3 dirHaciaObjeto = (posObjeto - cam.position).normalized;
         float anguloCam = Vector3.Angle(cam.forward, dirHaciaObjeto);
-        float maxAngCam = CiudadCameraLook.EsVisorVRRealActivo() ? 18f : 28f;
         if (anguloCam < maxAngCam)
         {
-            float puntajeCam = distCam + (anguloCam * 0.05f);
+            float puntajeCam = distCam + (anguloCam * 0.05f) + bonusEstabilidad;
             if (puntajeCam < mejorPuntaje)
             {
                 mejorPuntaje = puntajeCam;
                 objetivoActual = script;
                 puntoObjetivoActual = posObjeto;
+                manoObjetivoEsIzquierda = false;
                 nombreObjetivo = $"{etiqueta} ({script.name})";
             }
         }
@@ -562,6 +625,9 @@ public class InteractorUniversalVR : MonoBehaviour
         botonDerAnterior = derPres;
         botonIzqAnterior = izqPres;
 
+        if (CiudadCameraLook.EsVisorVRRealActivo())
+            return manoObjetivoEsIzquierda ? flancoIzq : flancoDer;
+
         return flancoDer || flancoIzq;
     }
 
@@ -593,13 +659,10 @@ public class InteractorUniversalVR : MonoBehaviour
 
     private void EnviarVibracionHapticaVR(float amplitud, float duracion)
     {
-        InputDevice right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
-        if (right.isValid)
-            right.SendHapticImpulse(0u, amplitud, duracion);
-
-        InputDevice left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
-        if (left.isValid)
-            left.SendHapticImpulse(0u, amplitud * 0.7f, duracion);
+        XRNode mano = manoObjetivoEsIzquierda ? XRNode.LeftHand : XRNode.RightHand;
+        InputDevice dev = InputDevices.GetDeviceAtXRNode(mano);
+        if (dev.isValid)
+            dev.SendHapticImpulse(0u, amplitud, duracion);
     }
 
     private void EjecutarAccion(MonoBehaviour objetivo)

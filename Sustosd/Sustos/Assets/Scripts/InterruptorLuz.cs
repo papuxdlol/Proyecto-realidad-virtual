@@ -422,10 +422,19 @@ public class InterruptorLuz : MonoBehaviour
         }
     }
 
+    public Vector3 ObtenerPuntoFrontalInteraccion()
+    {
+        return ObtenerPosicionMundial() + normalFrenteMundial * 0.045f;
+    }
+
     public bool EstaDelLadoFrontal(Vector3 puntoObservador)
     {
         Vector3 posSw = ObtenerPosicionMundial();
-        return Vector3.Dot(puntoObservador - posSw, normalFrenteMundial) > 0.035f;
+        Vector3 delta = puntoObservador - posSw;
+        if (delta.sqrMagnitude < 0.0001f) return false;
+        Vector3 deltaXZ = new Vector3(delta.x, 0f, delta.z);
+        return Vector3.Dot(delta, normalFrenteMundial) > 0.015f &&
+               (deltaXZ.sqrMagnitude < 0.0001f || Vector3.Dot(deltaXZ.normalized, normalFrenteMundial) > 0.10f);
     }
 
     private void ActualizarDisponibilidadHitboxSegunPared()
@@ -444,7 +453,7 @@ public class InterruptorLuz : MonoBehaviour
         bool ladoCorrecto = mismoPiso &&
                             Vector3.Distance(posCam, posSw) < 2.65f &&
                             EstaDelLadoFrontal(posCam) &&
-                            InteractorUniversalVR.TieneLineaDeVisionDirecta(posCam, posSw + normalFrenteMundial * 0.025f, transform);
+                            InteractorUniversalVR.TieneLineaDeVisionDirecta(posCam, ObtenerPuntoFrontalInteraccion(), transform);
 
         if (hitboxPositivo.enabled != ladoCorrecto)
             hitboxPositivo.enabled = ladoCorrecto;
@@ -452,24 +461,27 @@ public class InterruptorLuz : MonoBehaviour
 
     private Vector3 DetectarNormalFrontalFueraDePared(Bounds wb)
     {
-        // La placa del switch mide ~0.11m x 0.19m y solo ~0.02m de grosor: el eje más delgado es la normal del muro
-        Vector3 sz = wb.size;
-        Vector3 ejeCandidato;
-        if (sz.x <= sz.y && sz.x <= sz.z)
-            ejeCandidato = Vector3.right;
-        else if (sz.z <= sz.x && sz.z <= sz.y)
-            ejeCandidato = Vector3.forward;
-        else
-            ejeCandidato = Vector3.up;
+        // En Unity House.fbx el eje frontal real de Light_switch hacia el cuarto es +Y local
+        Vector3 normalGeo = transform.TransformVector(Vector3.up);
+        normalGeo.y = 0f;
+        if (normalGeo.sqrMagnitude > 0.0001f)
+        {
+            normalGeo.Normalize();
+            float distMasGeo = EspacioLibreEnDireccion(wb.center, normalGeo);
+            float distMenosGeo = EspacioLibreEnDireccion(wb.center, -normalGeo);
+            if (distMenosGeo > distMasGeo + 0.12f)
+                normalGeo = -normalGeo;
+            return normalGeo;
+        }
 
-        // Lanzar raycast corto a ambos lados (+eje y -eje) ignorando el propio switch para ver de qué lado está el muro sólido
+        Vector3 sz = wb.size;
+        Vector3 ejeCandidato = (sz.x <= sz.z) ? Vector3.right : Vector3.forward;
         float distMas = EspacioLibreEnDireccion(wb.center, ejeCandidato);
         float distMenos = EspacioLibreEnDireccion(wb.center, -ejeCandidato);
 
         if (Mathf.Abs(distMas - distMenos) > 0.015f)
             return (distMas > distMenos) ? ejeCandidato : -ejeCandidato;
 
-        // Fallback hacia el centro de su habitación asignada
         string cuarto = ObjetoAnomalia.NormalizarCuartoPorPosicion(wb.center, "", gameObject.name);
         Vector3 haciaCentro = ObjetoAnomalia.ObtenerCentroDeHabitacion(cuarto) - wb.center;
         return Vector3.Dot(haciaCentro, ejeCandidato) >= 0f ? ejeCandidato : -ejeCandidato;
@@ -477,17 +489,37 @@ public class InterruptorLuz : MonoBehaviour
 
     private float EspacioLibreEnDireccion(Vector3 origen, Vector3 dir)
     {
-        RaycastHit[] hits = Physics.RaycastAll(origen - dir * 0.005f, dir, 0.45f, ~0, QueryTriggerInteraction.Ignore);
-        float menor = 0.45f;
+        RaycastHit[] hits = Physics.RaycastAll(origen + dir * 0.01f, dir, 0.65f, ~0, QueryTriggerInteraction.Ignore);
+        float menor = 0.65f;
         for (int i = 0; i < hits.Length; i++)
         {
             Collider c = hits[i].collider;
-            if (c == null || c.isTrigger) continue;
-            if (c.transform == transform || c.transform.IsChildOf(transform)) continue;
+            if (c == null || c.isTrigger || c is CharacterController) continue;
+            Transform tc = c.transform;
+            if (tc == transform || tc.IsChildOf(transform)) continue;
+            if (tc.GetComponentInParent<PuertaAutoCierre>() != null) continue;
+            if (tc.name.StartsWith("Collider_Mueble") || tc.name.StartsWith("Collider_L_") ||
+                (tc.parent != null && tc.parent.name == "Contenedor_Colliders_Muebles_VR"))
+                continue;
             if (hits[i].distance < menor)
                 menor = hits[i].distance;
         }
         return menor;
+    }
+
+    private bool TieneMuroSolidoDetras(Vector3 puntoCentro, Vector3 normalFrente)
+    {
+        RaycastHit[] hits = Physics.RaycastAll(puntoCentro + normalFrente * 0.05f, -normalFrente, 0.16f, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < hits.Length; i++)
+        {
+            Collider c = hits[i].collider;
+            if (c == null || c.isTrigger) continue;
+            Transform tc = c.transform;
+            if (tc == transform || tc.IsChildOf(transform)) continue;
+            if (tc.name.ToLowerInvariant().StartsWith("colliders") || (tc.parent != null && tc.parent.name == "House_Colliders"))
+                return true;
+        }
+        return false;
     }
 
     private void ActualizarVisualPalancaSwitch()
@@ -501,7 +533,7 @@ public class InterruptorLuz : MonoBehaviour
         if (colliderDirecto != null)
             colliderDirecto.enabled = false;
 
-        // Eliminar cualquier Palanca_Rocker_VR residual de versiones previas
+        // Eliminar cualquier Palanca_Rocker_VR o Hitbox hijo sesgado residual de versiones previas
         Transform rockerViejo = transform.Find("Palanca_Rocker_VR");
         if (rockerViejo != null)
         {
@@ -509,36 +541,65 @@ public class InterruptorLuz : MonoBehaviour
             else DestroyImmediate(rockerViejo.gameObject);
         }
 
-        MeshRenderer mr = GetComponent<MeshRenderer>();
-        Bounds wb = mr != null ? mr.bounds : new Bounds(transform.position, new Vector3(0.11f, 0.19f, 0.02f));
-        Vector3 centroMundial = wb.center;
-
-        normalFrenteMundial = DetectarNormalFrontalFueraDePared(wb);
-
-        Transform hijoHitbox = transform.Find("Hitbox_VR_Positivo");
-        if (hijoHitbox == null)
+        Transform hijoHitboxViejo = transform.Find("Hitbox_VR_Positivo");
+        if (hijoHitboxViejo != null)
         {
-            GameObject objHitbox = new GameObject("Hitbox_VR_Positivo");
-            objHitbox.layer = 0;
-            hijoHitbox = objHitbox.transform;
-            hijoHitbox.SetParent(transform, false);
+            if (Application.isPlaying) Destroy(hijoHitboxViejo.gameObject);
+            else DestroyImmediate(hijoHitboxViejo.gameObject);
         }
 
-        // Colocar el hitbox exclusivamente DELANTE de la cara frontal del switch (+2.4cm hacia el cuarto) y delgado (4.5cm)
-        // para que jamás sobresalga por detrás de un muro divisorio
-        hijoHitbox.SetParent(null, true);
-        hijoHitbox.position = centroMundial + normalFrenteMundial * 0.024f;
-        hijoHitbox.rotation = Quaternion.LookRotation(normalFrenteMundial, Vector3.up);
-        hijoHitbox.localScale = Vector3.one;
-        hijoHitbox.SetParent(transform, true);
+        MeshRenderer mr = GetComponent<MeshRenderer>();
+        Bounds wb = mr != null ? mr.bounds : new Bounds(transform.position, new Vector3(0.11f, 0.19f, 0.02f));
+        normalFrenteMundial = DetectarNormalFrontalFueraDePared(wb);
 
-        hitboxPositivo = hijoHitbox.GetComponent<BoxCollider>();
+        // Si el switch quedó sobresaliendo fuera de la esquina de un muro (ej. escalera piso 2), ajustarlo sobre la cara sólida del muro
+        if (!TieneMuroSolidoDetras(wb.center, normalFrenteMundial))
+        {
+            Vector3 tangente = Vector3.Cross(Vector3.up, normalFrenteMundial).normalized;
+            float[] offsets = { 0.06f, -0.06f, 0.11f, -0.11f };
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                Vector3 cand = wb.center + tangente * offsets[i];
+                if (TieneMuroSolidoDetras(cand, normalFrenteMundial))
+                {
+                    transform.position += tangente * offsets[i] + normalFrenteMundial * 0.008f;
+                    wb = mr != null ? mr.bounds : new Bounds(transform.position, new Vector3(0.11f, 0.19f, 0.02f));
+                    break;
+                }
+            }
+        }
+
+        Vector3 centroMundial = wb.center;
+
+        GameObject contenedorSw = GameObject.Find("Contenedor_Hitboxes_Switches_VR");
+        if (contenedorSw == null)
+            contenedorSw = new GameObject("Contenedor_Hitboxes_Switches_VR");
+        contenedorSw.transform.position = Vector3.zero;
+        contenedorSw.transform.rotation = Quaternion.identity;
+        contenedorSw.transform.localScale = Vector3.one;
+
+        string nombreHitbox = $"Hitbox_Switch_{gameObject.name.Trim()}_{Mathf.RoundToInt(centroMundial.x * 100f)}_{Mathf.RoundToInt(centroMundial.y * 100f)}_{Mathf.RoundToInt(centroMundial.z * 100f)}";
+        Transform hitboxT = contenedorSw.transform.Find(nombreHitbox);
+        if (hitboxT == null)
+        {
+            GameObject objHitbox = new GameObject(nombreHitbox);
+            objHitbox.layer = 0;
+            hitboxT = objHitbox.transform;
+            hitboxT.SetParent(contenedorSw.transform, false);
+        }
+
+        // Colocar el hitbox en espacio mundial (1,1,1) delante de la cara frontal del switch (+3.2cm hacia el cuarto)
+        hitboxT.position = centroMundial + normalFrenteMundial * 0.032f;
+        hitboxT.rotation = Quaternion.LookRotation(normalFrenteMundial, Vector3.up);
+        hitboxT.localScale = Vector3.one;
+
+        hitboxPositivo = hitboxT.GetComponent<BoxCollider>();
         if (hitboxPositivo == null)
-            hitboxPositivo = hijoHitbox.gameObject.AddComponent<BoxCollider>();
+            hitboxPositivo = hitboxT.gameObject.AddComponent<BoxCollider>();
 
         hitboxPositivo.isTrigger = true;
         hitboxPositivo.center = Vector3.zero;
-        hitboxPositivo.size = new Vector3(0.14f, 0.21f, 0.045f);
+        hitboxPositivo.size = new Vector3(0.16f, 0.24f, 0.055f);
         hitboxPositivo.enabled = true;
 
         interactable = GetComponent<XRSimpleInteractable>();
@@ -548,11 +609,16 @@ public class InterruptorLuz : MonoBehaviour
         interactable.colliders.Clear();
         interactable.colliders.Add(hitboxPositivo);
 
-        if (Application.isPlaying && interactable.interactionManager != null && interactable.isActiveAndEnabled)
+        if (Application.isPlaying && interactable.isActiveAndEnabled)
         {
-            XRInteractionManager mgr = interactable.interactionManager;
-            mgr.UnregisterInteractable(interactable as IXRInteractable);
-            mgr.RegisterInteractable(interactable as IXRInteractable);
+            XRInteractionManager mgr = interactable.interactionManager != null
+                ? interactable.interactionManager
+                : FindAnyObjectByType<XRInteractionManager>();
+            if (mgr != null)
+            {
+                mgr.UnregisterInteractable(interactable as IXRInteractable);
+                mgr.RegisterInteractable(interactable as IXRInteractable);
+            }
         }
     }
 
@@ -590,8 +656,10 @@ public class InterruptorLuz : MonoBehaviour
 
         if (interactable != null)
         {
-            interactable.selectEntered.AddListener(OnSelect);
+            interactable.activated.RemoveListener(OnActivate);
             interactable.activated.AddListener(OnActivate);
+            interactable.selectEntered.RemoveListener(OnSelectEntered);
+            interactable.selectEntered.AddListener(OnSelectEntered);
         }
     }
 
@@ -599,8 +667,8 @@ public class InterruptorLuz : MonoBehaviour
     {
         if (interactable != null)
         {
-            interactable.selectEntered.RemoveListener(OnSelect);
             interactable.activated.RemoveListener(OnActivate);
+            interactable.selectEntered.RemoveListener(OnSelectEntered);
         }
     }
 
@@ -611,19 +679,16 @@ public class InterruptorLuz : MonoBehaviour
         ProcesarInteraccion(null);
     }
 
-    private void OnSelect(SelectEnterEventArgs args) => ProcesarInteraccion(args.interactorObject);
     private void OnActivate(ActivateEventArgs args) => ProcesarInteraccion(args.interactorObject);
+    private void OnSelectEntered(SelectEnterEventArgs args) => ProcesarInteraccion(args.interactorObject);
 
     private void ProcesarInteraccion(IXRInteractor interactor)
     {
-        Vector3 posFrontalSwitch = ObtenerPosicionMundial() + normalFrenteMundial * 0.025f;
+        Vector3 posFrontalSwitch = ObtenerPuntoFrontalInteraccion();
         if (Camera.main != null && !EstaDelLadoFrontal(Camera.main.transform.position))
             return;
 
-        if (interactor is Component compInteractor && !EstaDelLadoFrontal(compInteractor.transform.position))
-            return;
-
-        if (!InteractorUniversalVR.EstaDentroDeRangoYLineaDeVision(posFrontalSwitch, 1.90f, transform))
+        if (!InteractorUniversalVR.EstaDentroDeRangoYLineaDeVision(posFrontalSwitch, 2.15f, transform))
             return;
 
         if (ultimaInteraccionFrame == Time.frameCount) return;

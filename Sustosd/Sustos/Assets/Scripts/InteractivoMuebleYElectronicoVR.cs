@@ -16,6 +16,7 @@ public enum TipoInteractivoCasa
 }
 
 [DefaultExecutionOrder(-85)]
+[RequireComponent(typeof(XRSimpleInteractable))]
 public class InteractivoMuebleYElectronicoVR : MonoBehaviour
 {
     [Header("Configuración del Objeto Interactivo")]
@@ -67,17 +68,25 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
     private Coroutine rutinaRecorteAudio;
     private Light luzInteriorOPantalla;
 
-    // Pantalla TV
-    private GameObject quadPantallaTV;
+    // Pantalla TV (submesh Emissor nativo, sin quad flotante)
     private MeshRenderer rendererPantallaTV;
     private Material materialPantallaTV;
+    private Material materialPantallaApagada;
+    private Vector3 direccionFrenteTV = Vector3.forward;
+    private int indiceSubmeshPantalla = 1;
     private RenderTexture rtVideoTV;
     private VideoPlayer videoPlayerTV;
     private int indiceCanalActual = -1;
     private float temporizadorGif = 0f;
     private int frameGifActual = 0;
+    private bool audioTvPausadoPorMenu = false;
 
     private static Texture2D[] framesGifProcedural;
+    private static Material matCajonMaderaFrente;
+    private static Material matCajonMaderaInterior;
+    private static Material matCajonHerramientasFrente;
+    private static Material matCajonHerramientasInterior;
+    private static Material matManijaOscura;
     private static AudioClip clipCajon;
     private static AudioClip clipElectrodomestico;
     private static AudioClip clipBotonTV;
@@ -109,9 +118,10 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             if (!hayEnergia)
             {
                 estaActivoOAbierto = false;
-                if (quadPantallaTV != null) quadPantallaTV.SetActive(false);
+                ActualizarMaterialPantallaTV(false);
                 if (luzInteriorOPantalla != null) luzInteriorOPantalla.enabled = false;
-                if (videoPlayerTV != null && videoClipPersonalizado != null && videoPlayerTV.isPlaying) videoPlayerTV.Pause();
+                if (videoPlayerTV != null && videoPlayerTV.isPlaying) videoPlayerTV.Pause();
+                if (audioVideoTV != null && audioVideoTV.isPlaying) audioVideoTV.Stop();
                 if (audioEstaticaLoop != null && audioEstaticaLoop.isPlaying) audioEstaticaLoop.Stop();
             }
         }
@@ -141,6 +151,8 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
 
         if (tipoInteractivo == TipoInteractivoCasa.CajonDeslizable)
         {
+            if (abrirOEncender && piezaMovilCajon != null && !piezaMovilCajon.gameObject.activeSelf)
+                piezaMovilCajon.gameObject.SetActive(true);
             AudioClip c = clipCajonReal != null ? clipCajonReal : clipCajon;
             if (abrirOEncender && audioSource != null && c != null)
                 audioSource.PlayOneShot(c, 0.70f);
@@ -154,29 +166,32 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
         }
         else if (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo)
         {
-            if (quadPantallaTV != null)
-                quadPantallaTV.SetActive(estaActivoOAbierto && hayEnergia);
+            bool encenderPantalla = estaActivoOAbierto && hayEnergia;
+            ActualizarMaterialPantallaTV(encenderPantalla);
             if (luzInteriorOPantalla != null)
-                luzInteriorOPantalla.enabled = estaActivoOAbierto && hayEnergia;
+                luzInteriorOPantalla.enabled = encenderPantalla;
 
             VideoClip clipParaAnomalia = clipAnomaliaTV != null
                 ? clipAnomaliaTV
                 : (videoClipPersonalizado != null ? videoClipPersonalizado
                    : (clipsCanalesTV != null && clipsCanalesTV.Length > 0 ? clipsCanalesTV[0] : null));
 
+            if (encenderPantalla && clipParaAnomalia != null)
+                AsegurarReproductorVideoTV();
+
             if (videoPlayerTV != null && clipParaAnomalia != null)
             {
                 videoPlayerTV.clip = clipParaAnomalia;
-                if (estaActivoOAbierto && hayEnergia) videoPlayerTV.Play();
+                if (encenderPantalla) videoPlayerTV.Play();
                 else videoPlayerTV.Stop();
             }
-            if (estaActivoOAbierto && hayEnergia && audioEstaticaLoop != null && clipEstaticaTV != null)
+            if (encenderPantalla && audioEstaticaLoop != null && clipEstaticaTV != null)
             {
                 audioEstaticaLoop.clip = clipEstaticaTV;
-                audioEstaticaLoop.volume = clipParaAnomalia != null ? 0.16f : 0.28f;
+                audioEstaticaLoop.volume = clipParaAnomalia != null ? 0.14f : 0.24f;
                 audioEstaticaLoop.Play();
             }
-            else if (!estaActivoOAbierto && audioEstaticaLoop != null && audioEstaticaLoop.isPlaying)
+            else if (!encenderPantalla && audioEstaticaLoop != null && audioEstaticaLoop.isPlaying)
             {
                 audioEstaticaLoop.Stop();
             }
@@ -209,13 +224,30 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
 
     public Vector3 ObtenerPosicionMundial()
     {
-        if (hitboxPositivo != null) return hitboxPositivo.bounds.center;
         MeshRenderer mr = GetComponent<MeshRenderer>();
+        if (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo)
+        {
+            Vector3 c = mr != null ? mr.bounds.center : (hitboxPositivo != null ? hitboxPositivo.bounds.center : transform.position);
+            return c + direccionFrenteTV * 0.08f;
+        }
+        if (hitboxPositivo != null) return hitboxPositivo.bounds.center;
         return mr != null ? mr.bounds.center : transform.position;
     }
 
     public Vector3 ObtenerPuntoMasCercano(Vector3 origen)
     {
+        if (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo)
+        {
+            MeshRenderer mrTV = GetComponent<MeshRenderer>();
+            if (mrTV != null)
+            {
+                Bounds bt = mrTV.bounds;
+                Vector3 cp = bt.ClosestPoint(origen);
+                cp.y = Mathf.Clamp(cp.y, bt.center.y - 0.10f, bt.max.y - 0.08f);
+                return cp + direccionFrenteTV * 0.08f;
+            }
+            return ObtenerPosicionMundial();
+        }
         if (hitboxPositivo != null && hitboxPositivo.enabled)
             return hitboxPositivo.bounds.ClosestPoint(origen);
         MeshRenderer mr = GetComponent<MeshRenderer>();
@@ -281,13 +313,20 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
         {
             tipoInteractivo = TipoInteractivoCasa.CajonDeslizable;
             etiquetaHUD = n.StartsWith("tool_cabinet") ? "Cajón de Herramientas" : "Cajón de Cómoda";
-            distanciaAperturaCajon = 0.28f;
+            distanciaAperturaCajon = 0.26f;
 
-            // Crear o reutilizar un cajón superior móvil con el mismo material de la cómoda
             direccionDeslizamientoMundial = CalcularDireccionFrontalMueble(b);
-            piezaMovilCajon = CrearOActualizarCajonVisualEnComoda(b, mr != null ? mr.sharedMaterial : null, direccionDeslizamientoMundial);
+            if (!Application.isPlaying)
+            {
+                Transform antiguoHijo = transform.Find("Cajon_Superior_Interactivo_VR");
+                if (antiguoHijo != null) DestroyImmediate(antiguoHijo.gameObject);
+                return;
+            }
+            piezaMovilCajon = CrearOActualizarCajonVisualEnComoda(b, n.StartsWith("tool_cabinet"), direccionDeslizamientoMundial);
             posCerradaMundial = piezaMovilCajon.position;
             rotCerradaMundial = piezaMovilCajon.rotation;
+            if (piezaMovilCajon != null)
+                piezaMovilCajon.gameObject.SetActive(estaActivoOAbierto);
             return;
         }
 
@@ -349,18 +388,27 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
 
     private Vector3 CalcularDireccionFrontalMueble(Bounds b)
     {
-        // Las cómodas están pegadas a una pared; el cajón debe deslizarse alejándose de la pared más cercana
+        // Las cómodas/TVs están pegadas a una pared; deslizar/apuntar alejándose de la pared más cercana (ignorando colliders de muebles)
         Vector3[] dirs = { Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
         Vector3 mejorDirHaciaCuarto = Vector3.forward;
         float menorDistPared = float.MaxValue;
 
         foreach (Vector3 d in dirs)
         {
-            if (Physics.Raycast(b.center, d, out RaycastHit hit, 1.1f, ~0, QueryTriggerInteraction.Ignore))
+            RaycastHit[] hits = Physics.RaycastAll(b.center, d, 1.4f, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hits.Length; i++)
             {
-                if (hit.transform != transform && !hit.transform.IsChildOf(transform) && hit.distance < menorDistPared)
+                Collider c = hits[i].collider;
+                if (c == null || c.isTrigger) continue;
+                Transform ht = c.transform;
+                if (ht == transform || ht.IsChildOf(transform)) continue;
+                if (ht.name.StartsWith("Collider_Mueble") || ht.name.StartsWith("Collider_L_") ||
+                    (ht.parent != null && ht.parent.name == "Contenedor_Colliders_Muebles_VR"))
+                    continue;
+
+                if (hits[i].distance < menorDistPared)
                 {
-                    menorDistPared = hit.distance;
+                    menorDistPared = hits[i].distance;
                     mejorDirHaciaCuarto = -d;
                 }
             }
@@ -369,60 +417,120 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
         return mejorDirHaciaCuarto;
     }
 
-    private Transform CrearOActualizarCajonVisualEnComoda(Bounds b, Material matMueble, Vector3 dirApertura)
+    private static void AsegurarMaterialesCajon()
     {
-        Transform existente = transform.Find("Cajon_Superior_Interactivo_VR");
-        if (existente != null) return existente;
+        if (matCajonMaderaFrente != null) return;
+        Shader sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
 
-        GameObject contenedor = new GameObject("Cajon_Superior_Interactivo_VR");
-        contenedor.transform.SetParent(transform, true);
+        matCajonMaderaFrente = new Material(sh) { name = "Mat_Cajon_Madera_Frente", color = new Color(0.43f, 0.28f, 0.17f, 1f) };
+        matCajonMaderaFrente.SetColor("_BaseColor", new Color(0.43f, 0.28f, 0.17f, 1f));
+        if (matCajonMaderaFrente.HasProperty("_Smoothness")) matCajonMaderaFrente.SetFloat("_Smoothness", 0.25f);
 
-        // Posicionar el cajón en el tercio superior frontal de la cómoda
+        matCajonMaderaInterior = new Material(sh) { name = "Mat_Cajon_Madera_Interior", color = new Color(0.54f, 0.39f, 0.26f, 1f) };
+        matCajonMaderaInterior.SetColor("_BaseColor", new Color(0.54f, 0.39f, 0.26f, 1f));
+        if (matCajonMaderaInterior.HasProperty("_Smoothness")) matCajonMaderaInterior.SetFloat("_Smoothness", 0.20f);
+
+        matCajonHerramientasFrente = new Material(sh) { name = "Mat_Cajon_Metal_Frente", color = new Color(0.20f, 0.22f, 0.24f, 1f) };
+        matCajonHerramientasFrente.SetColor("_BaseColor", new Color(0.20f, 0.22f, 0.24f, 1f));
+
+        matCajonHerramientasInterior = new Material(sh) { name = "Mat_Cajon_Metal_Interior", color = new Color(0.14f, 0.15f, 0.17f, 1f) };
+        matCajonHerramientasInterior.SetColor("_BaseColor", new Color(0.14f, 0.15f, 0.17f, 1f));
+
+        matManijaOscura = new Material(sh) { name = "Mat_Cajon_Manija", color = new Color(0.12f, 0.12f, 0.14f, 1f) };
+        matManijaOscura.SetColor("_BaseColor", new Color(0.12f, 0.12f, 0.14f, 1f));
+    }
+
+    private static GameObject CrearPiezaCajonSinCollider(Transform padre, string nombre, Vector3 localPos, Vector3 localScale, Material mat)
+    {
+        GameObject pieza = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        pieza.name = nombre;
+        Collider c = pieza.GetComponent<Collider>();
+        if (c != null)
+        {
+            if (Application.isPlaying) Destroy(c);
+            else DestroyImmediate(c);
+        }
+        pieza.transform.SetParent(padre, false);
+        pieza.transform.localPosition = localPos;
+        pieza.transform.localRotation = Quaternion.identity;
+        pieza.transform.localScale = localScale;
+        MeshRenderer mr = pieza.GetComponent<MeshRenderer>();
+        if (mr != null && mat != null)
+            mr.sharedMaterial = mat;
+        return pieza;
+    }
+
+    private Transform CrearOActualizarCajonVisualEnComoda(Bounds b, bool esHerramientas, Vector3 dirApertura)
+    {
+        Transform antiguoHijo = transform.Find("Cajon_Superior_Interactivo_VR");
+        if (antiguoHijo != null)
+        {
+            if (Application.isPlaying) Destroy(antiguoHijo.gameObject);
+            else DestroyImmediate(antiguoHijo.gameObject);
+        }
+
+        GameObject contenedorRaiz = GameObject.Find("Contenedor_Cajones_Procedurales_VR");
+        if (contenedorRaiz == null)
+            contenedorRaiz = new GameObject("Contenedor_Cajones_Procedurales_VR");
+        contenedorRaiz.transform.position = Vector3.zero;
+        contenedorRaiz.transform.rotation = Quaternion.identity;
+        contenedorRaiz.transform.localScale = Vector3.one;
+
+        string nombreNodo = $"Cajon_{gameObject.name.Trim()}_{Mathf.RoundToInt(b.center.x * 100f)}_{Mathf.RoundToInt(b.center.y * 100f)}_{Mathf.RoundToInt(b.center.z * 100f)}";
+        Transform existente = contenedorRaiz.transform.Find(nombreNodo);
+        if (existente != null)
+        {
+            if (Application.isPlaying) Destroy(existente.gameObject);
+            else DestroyImmediate(existente.gameObject);
+        }
+
+        AsegurarMaterialesCajon();
+        Material matFrente = esHerramientas ? matCajonHerramientasFrente : matCajonMaderaFrente;
+        Material matInt = esHerramientas ? matCajonHerramientasInterior : matCajonMaderaInterior;
+
+        GameObject contenedor = new GameObject(nombreNodo);
+        contenedor.transform.SetParent(contenedorRaiz.transform, false);
+
         Vector3 posCajon = new Vector3(
             b.center.x,
-            b.min.y + b.size.y * 0.74f,
+            b.min.y + b.size.y * 0.72f,
             b.center.z
-        ) + dirApertura * 0.015f;
+        ) + dirApertura * 0.004f;
 
         contenedor.transform.position = posCajon;
         contenedor.transform.rotation = Quaternion.LookRotation(dirApertura, Vector3.up);
-
-        // Escalado positivo mundial compensando lossyScale del padre
-        Vector3 ls = transform.lossyScale;
-        contenedor.transform.localScale = new Vector3(
-            Mathf.Abs(ls.x) > 0.0001f ? 1f / ls.x : 1f,
-            Mathf.Abs(ls.y) > 0.0001f ? 1f / ls.y : 1f,
-            Mathf.Abs(ls.z) > 0.0001f ? 1f / ls.z : 1f
-        );
+        contenedor.transform.localScale = Vector3.one;
 
         bool orientadoEnX = Mathf.Abs(dirApertura.x) > 0.5f;
-        float anchoFrente = orientadoEnX ? b.size.z * 0.86f : b.size.x * 0.86f;
-        float profCajon = orientadoEnX ? b.size.x * 0.78f : b.size.z * 0.78f;
-        float altoCajon = Mathf.Clamp(b.size.y * 0.22f, 0.14f, 0.24f);
+        float ancho = (orientadoEnX ? b.size.z : b.size.x) * 0.80f;
+        float prof = Mathf.Clamp((orientadoEnX ? b.size.x : b.size.z) * 0.74f, 0.24f, 0.44f);
+        float alto = Mathf.Clamp(b.size.y * 0.19f, 0.12f, 0.18f);
+        float grosor = 0.014f;
 
-        GameObject frente = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        frente.name = "Frente_Cajon";
-        Destroy(frente.GetComponent<BoxCollider>());
-        frente.transform.SetParent(contenedor.transform, false);
-        frente.transform.localPosition = Vector3.zero;
-        frente.transform.localRotation = Quaternion.identity;
-        frente.transform.localScale = new Vector3(anchoFrente, altoCajon, profCajon);
+        // Caja hueca de 5 paneles abierta por arriba (jamás un bloque sólido deformado)
+        CrearPiezaCajonSinCollider(contenedor.transform, "Fondo_Cajon",
+            new Vector3(0f, -alto * 0.5f + grosor * 0.5f, 0f),
+            new Vector3(ancho, grosor, prof), matInt);
 
-        if (matMueble != null)
-            frente.GetComponent<MeshRenderer>().sharedMaterial = matMueble;
+        CrearPiezaCajonSinCollider(contenedor.transform, "Pared_Izq",
+            new Vector3(-ancho * 0.5f + grosor * 0.5f, 0f, 0f),
+            new Vector3(grosor, alto, prof), matInt);
 
-        // Pequeña jaladera/manija en el frente del cajón
-        GameObject manija = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        manija.name = "Manija_Cajon";
-        Destroy(manija.GetComponent<BoxCollider>());
-        manija.transform.SetParent(contenedor.transform, false);
-        manija.transform.localPosition = new Vector3(0f, 0f, profCajon * 0.5f + 0.015f);
-        manija.transform.localRotation = Quaternion.identity;
-        manija.transform.localScale = new Vector3(Mathf.Min(0.14f, anchoFrente * 0.25f), 0.025f, 0.03f);
+        CrearPiezaCajonSinCollider(contenedor.transform, "Pared_Der",
+            new Vector3(ancho * 0.5f - grosor * 0.5f, 0f, 0f),
+            new Vector3(grosor, alto, prof), matInt);
 
-        Shader sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-        Material matMetal = new Material(sh) { color = new Color(0.22f, 0.22f, 0.24f, 1f) };
-        manija.GetComponent<MeshRenderer>().sharedMaterial = matMetal;
+        CrearPiezaCajonSinCollider(contenedor.transform, "Pared_Atras",
+            new Vector3(0f, 0f, -prof * 0.5f + grosor * 0.5f),
+            new Vector3(ancho - grosor * 2f, alto, grosor), matInt);
+
+        CrearPiezaCajonSinCollider(contenedor.transform, "Frente_Cajon",
+            new Vector3(0f, 0f, prof * 0.5f - grosor * 0.5f),
+            new Vector3(ancho, alto + 0.012f, grosor), matFrente);
+
+        CrearPiezaCajonSinCollider(contenedor.transform, "Manija_Cajon",
+            new Vector3(0f, 0f, prof * 0.5f + 0.012f),
+            new Vector3(Mathf.Min(0.14f, ancho * 0.24f), 0.022f, 0.026f), matManijaOscura);
 
         return contenedor.transform;
     }
@@ -430,14 +538,24 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
     private void CrearLuzInteriorElectrodomestico(Color colorLuz, float intensidad, float rango, Vector3 offsetMundial)
     {
         Transform luzT = transform.Find("Luz_Interior_VR");
+        GameObject luzObj;
         if (luzT == null)
         {
-            GameObject luzObj = new GameObject("Luz_Interior_VR");
+            luzObj = new GameObject("Luz_Interior_VR");
             luzObj.transform.SetParent(transform, true);
+            luzInteriorOPantalla = luzObj.AddComponent<Light>();
+        }
+        else
+        {
+            luzObj = luzT.gameObject;
+            luzInteriorOPantalla = luzT.GetComponent<Light>();
+        }
+
+        if (luzInteriorOPantalla != null)
+        {
             MeshRenderer mr = GetComponent<MeshRenderer>();
             Vector3 c = mr != null ? mr.bounds.center : transform.position;
             luzObj.transform.position = c + offsetMundial;
-            luzInteriorOPantalla = luzObj.AddComponent<Light>();
             luzInteriorOPantalla.type = LightType.Point;
             luzInteriorOPantalla.color = colorLuz;
             luzInteriorOPantalla.intensity = intensidad;
@@ -445,49 +563,54 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             luzInteriorOPantalla.shadows = LightShadows.None;
             luzInteriorOPantalla.enabled = false;
         }
-        else
-        {
-            luzInteriorOPantalla = luzT.GetComponent<Light>();
-        }
     }
 
     private void PrepararPantallaTelevisor(Bounds b)
     {
-        Transform existente = transform.Find("Pantalla_Interactiva_TV");
-        if (existente != null)
+        // Eliminar cualquier Quad flotante antiguo que salía lejos de la pantalla
+        Transform antiguoQuad = transform.Find("Pantalla_Interactiva_TV");
+        if (antiguoQuad != null)
         {
-            quadPantallaTV = existente.gameObject;
-            rendererPantallaTV = quadPantallaTV.GetComponent<MeshRenderer>();
+            if (Application.isPlaying) Destroy(antiguoQuad.gameObject);
+            else DestroyImmediate(antiguoQuad.gameObject);
         }
-        else
+
+        direccionFrenteTV = CalcularDireccionFrontalTV(b);
+        if (!Application.isPlaying)
+            return;
+
+        rendererPantallaTV = GetComponent<MeshRenderer>();
+        indiceSubmeshPantalla = 1;
+        if (rendererPantallaTV != null && rendererPantallaTV.sharedMaterials != null)
         {
-            quadPantallaTV = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            quadPantallaTV.name = "Pantalla_Interactiva_TV";
-            Destroy(quadPantallaTV.GetComponent<Collider>());
-            quadPantallaTV.transform.SetParent(transform, true);
-
-            // Todas las TVs (TV_03, TV_03.001, TV_04) están montadas mirando hacia +X en coordenadas de mundo
-            Vector3 normalPantalla = (b.size.x < b.size.z) ? Vector3.right : Vector3.forward;
-            float anchoPantalla = (b.size.x < b.size.z) ? b.size.z * 0.90f : b.size.x * 0.90f;
-            float altoPantalla = b.size.y * 0.78f;
-
-            quadPantallaTV.transform.position = new Vector3(
-                b.max.x + 0.008f,
-                b.center.y + 0.04f,
-                b.center.z
-            );
-            // El frente de un Quad en Unity mira hacia -Z local, por lo que LookRotation(-normalPantalla) hace que sea visible mirando hacia la TV
-            quadPantallaTV.transform.rotation = Quaternion.LookRotation(-normalPantalla, Vector3.up);
-
-            Vector3 ls = transform.lossyScale;
-            quadPantallaTV.transform.localScale = new Vector3(
-                anchoPantalla / Mathf.Max(0.001f, Mathf.Abs(ls.x)),
-                altoPantalla / Mathf.Max(0.001f, Mathf.Abs(ls.y)),
-                1f
-            );
-
-            rendererPantallaTV = quadPantallaTV.GetComponent<MeshRenderer>();
+            Material[] mats = rendererPantallaTV.sharedMaterials;
+            bool hallado = false;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                if (mats[i] != null)
+                {
+                    string mn = mats[i].name.ToLowerInvariant();
+                    if (mn.Contains("emissor") || mn.Contains("mat_pantalla_tv"))
+                    {
+                        indiceSubmeshPantalla = i;
+                        hallado = true;
+                        break;
+                    }
+                }
+            }
+            if (!hallado && mats.Length <= 1)
+                indiceSubmeshPantalla = 0;
         }
+
+        Shader shLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        materialPantallaApagada = new Material(shLit)
+        {
+            name = "Mat_Pantalla_TV_Apagada",
+            color = new Color(0.03f, 0.035f, 0.045f, 1f)
+        };
+        materialPantallaApagada.SetColor("_BaseColor", new Color(0.03f, 0.035f, 0.045f, 1f));
+        if (materialPantallaApagada.HasProperty("_Smoothness"))
+            materialPantallaApagada.SetFloat("_Smoothness", 0.15f);
 
         Shader shUnlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Texture") ?? Shader.Find("Standard");
         materialPantallaTV = new Material(shUnlit)
@@ -495,6 +618,17 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             name = "Mat_Pantalla_TV_GifVideo",
             color = Color.white
         };
+        if (materialPantallaTV.HasProperty("_BaseColor"))
+            materialPantallaTV.SetColor("_BaseColor", Color.white);
+
+        // El submesh Emissor de TV_03/TV_04 ocupa v = [0.214 .. 0.786]; reescalar V para encuadrar el 100% del video
+        materialPantallaTV.mainTextureScale = new Vector2(1f, 1.748f);
+        materialPantallaTV.mainTextureOffset = new Vector2(0f, -0.374f);
+        if (materialPantallaTV.HasProperty("_BaseMap"))
+        {
+            materialPantallaTV.SetTextureScale("_BaseMap", new Vector2(1f, 1.748f));
+            materialPantallaTV.SetTextureOffset("_BaseMap", new Vector2(0f, -0.374f));
+        }
 
         AsegurarFramesGifProcedurales();
         Texture2D texInicial = (framesGifPersonalizado != null && framesGifPersonalizado.Length > 0 && framesGifPersonalizado[0] != null)
@@ -503,62 +637,120 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
 
         materialPantallaTV.SetTexture("_BaseMap", texInicial);
         materialPantallaTV.mainTexture = texInicial;
-        if (rendererPantallaTV != null)
-            rendererPantallaTV.sharedMaterial = materialPantallaTV;
 
-        CrearLuzInteriorElectrodomestico(new Color(0.55f, 0.78f, 1f), 1.4f, 3.2f, new Vector3(0.28f, 0f, 0f));
+        direccionFrenteTV = CalcularDireccionFrontalTV(b);
+        CrearLuzInteriorElectrodomestico(new Color(0.55f, 0.78f, 1f), 0.18f, 1.75f, direccionFrenteTV * 0.36f);
+
+#if UNITY_EDITOR
+        if ((clipsCanalesTV == null || clipsCanalesTV.Length == 0) && System.IO.Directory.Exists("Assets/Model/media"))
+        {
+            string[] rutasMp4 = System.IO.Directory.GetFiles("Assets/Model/media", "*.mp4", System.IO.SearchOption.TopDirectoryOnly);
+            System.Array.Sort(rutasMp4, System.StringComparer.OrdinalIgnoreCase);
+            List<VideoClip> listaAuto = new List<VideoClip>();
+            foreach (string rutaRaw in rutasMp4)
+            {
+                string rutaAsset = rutaRaw.Replace('\\', '/');
+                string nLow = System.IO.Path.GetFileNameWithoutExtension(rutaAsset).ToLowerInvariant();
+                if (nLow.Contains("jew or goy")) continue;
+                VideoClip vc = UnityEditor.AssetDatabase.LoadAssetAtPath<VideoClip>(rutaAsset);
+                if (vc == null) continue;
+                if ((nLow.Contains("jupiter") || nLow.Contains("static") || nLow.Contains("estatica")) && clipAnomaliaTV == null)
+                    clipAnomaliaTV = vc;
+                listaAuto.Add(vc);
+            }
+            if (listaAuto.Count > 0)
+            {
+                clipsCanalesTV = listaAuto.ToArray();
+                if (clipAnomaliaTV == null) clipAnomaliaTV = listaAuto[listaAuto.Count - 1];
+            }
+        }
+#endif
 
         bool tieneVideoClips = videoClipPersonalizado != null ||
                                clipAnomaliaTV != null ||
                                (clipsCanalesTV != null && clipsCanalesTV.Length > 0);
         if (tieneVideoClips)
+            AsegurarReproductorVideoTV();
+
+        ActualizarMaterialPantallaTV(estaActivoOAbierto && InterruptorLuz.EnergiaGeneralCasaActiva);
+    }
+
+    private void AsegurarReproductorVideoTV()
+    {
+        if (rtVideoTV == null)
         {
-            if (rtVideoTV == null)
+            rtVideoTV = new RenderTexture(512, 288, 0, RenderTextureFormat.ARGB32)
             {
-                rtVideoTV = new RenderTexture(512, 288, 0, RenderTextureFormat.ARGB32)
-                {
-                    name = "RT_TV_" + gameObject.name
-                };
-                rtVideoTV.Create();
-            }
+                name = "RT_TV_" + gameObject.name
+            };
+            rtVideoTV.Create();
+        }
 
+        if (audioVideoTV == null)
+        {
+            Transform oldVidAud = transform.Find("Emisor_Audio_Video_TV");
+            GameObject objVidAud = oldVidAud != null ? oldVidAud.gameObject : new GameObject("Emisor_Audio_Video_TV");
+            objVidAud.transform.SetParent(transform, false);
+            audioVideoTV = objVidAud.GetComponent<AudioSource>();
             if (audioVideoTV == null)
-            {
-                GameObject objVidAud = new GameObject("Emisor_Audio_Video_TV");
-                objVidAud.transform.SetParent(transform, false);
                 audioVideoTV = objVidAud.AddComponent<AudioSource>();
-                audioVideoTV.playOnAwake = false;
-                audioVideoTV.spatialBlend = 1f;
-                audioVideoTV.rolloffMode = AudioRolloffMode.Linear;
-                audioVideoTV.minDistance = 0.65f;
-                audioVideoTV.maxDistance = 7.5f;
-                audioVideoTV.volume = 0.44f;
-            }
+            audioVideoTV.playOnAwake = false;
+            audioVideoTV.spatialBlend = 1f;
+            audioVideoTV.rolloffMode = AudioRolloffMode.Linear;
+            audioVideoTV.minDistance = 0.45f;
+            audioVideoTV.maxDistance = 4.6f;
+            audioVideoTV.volume = 0.34f;
+        }
 
-            videoPlayerTV = quadPantallaTV.GetComponent<VideoPlayer>();
+        if (videoPlayerTV == null)
+        {
+            videoPlayerTV = GetComponent<VideoPlayer>();
             if (videoPlayerTV == null)
-                videoPlayerTV = quadPantallaTV.AddComponent<VideoPlayer>();
-            videoPlayerTV.playOnAwake = false;
-            videoPlayerTV.isLooping = true;
-            videoPlayerTV.waitForFirstFrame = false;
-            videoPlayerTV.skipOnDrop = true;
-            videoPlayerTV.renderMode = VideoRenderMode.RenderTexture;
-            videoPlayerTV.targetTexture = rtVideoTV;
-            videoPlayerTV.audioOutputMode = VideoAudioOutputMode.AudioSource;
-            videoPlayerTV.EnableAudioTrack(0, true);
-            videoPlayerTV.SetTargetAudioSource(0, audioVideoTV);
+                videoPlayerTV = gameObject.AddComponent<VideoPlayer>();
+        }
 
+        videoPlayerTV.playOnAwake = false;
+        videoPlayerTV.isLooping = true;
+        videoPlayerTV.waitForFirstFrame = false;
+        videoPlayerTV.skipOnDrop = true;
+        videoPlayerTV.renderMode = VideoRenderMode.RenderTexture;
+        videoPlayerTV.targetTexture = rtVideoTV;
+        videoPlayerTV.audioOutputMode = VideoAudioOutputMode.AudioSource;
+        videoPlayerTV.EnableAudioTrack(0, true);
+        videoPlayerTV.SetTargetAudioSource(0, audioVideoTV);
+
+        if (videoPlayerTV.clip == null)
+        {
             VideoClip clipInicial = (clipsCanalesTV != null && clipsCanalesTV.Length > 0 && clipsCanalesTV[0] != null)
                 ? clipsCanalesTV[0]
                 : (videoClipPersonalizado != null ? videoClipPersonalizado : clipAnomaliaTV);
             if (clipInicial != null)
                 videoPlayerTV.clip = clipInicial;
+        }
 
+        if (materialPantallaTV != null)
+        {
             materialPantallaTV.SetTexture("_BaseMap", rtVideoTV);
             materialPantallaTV.mainTexture = rtVideoTV;
         }
+    }
 
-        quadPantallaTV.SetActive(estaActivoOAbierto);
+    private void ActualizarMaterialPantallaTV(bool encendida)
+    {
+        if (rendererPantallaTV == null)
+            rendererPantallaTV = GetComponent<MeshRenderer>();
+        if (rendererPantallaTV == null) return;
+
+        Material[] mats = rendererPantallaTV.sharedMaterials;
+        if (mats == null || mats.Length == 0) return;
+
+        int idx = Mathf.Clamp(indiceSubmeshPantalla, 0, mats.Length - 1);
+        Material matObjetivo = encendida ? materialPantallaTV : materialPantallaApagada;
+        if (matObjetivo != null && mats[idx] != matObjetivo)
+        {
+            mats[idx] = matObjetivo;
+            rendererPantallaTV.sharedMaterials = mats;
+        }
     }
 
     private void OnDestroy()
@@ -569,46 +761,82 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             Destroy(rtVideoTV);
             rtVideoTV = null;
         }
+        if (tipoInteractivo == TipoInteractivoCasa.CajonDeslizable &&
+            piezaMovilCajon != null &&
+            piezaMovilCajon.parent != null &&
+            piezaMovilCajon.parent.name == "Contenedor_Cajones_Procedurales_VR")
+        {
+            Destroy(piezaMovilCajon.gameObject);
+        }
     }
 
-    private void ConstruirHitboxPositivo()
+    private Vector3 CalcularDireccionFrontalTV(Bounds b)
+    {
+        Vector3 ejeDelgado = (b.size.x <= b.size.z) ? Vector3.right : Vector3.forward;
+        string cuarto = ObjetoAnomalia.NormalizarCuartoPorPosicion(b.center, "", gameObject.name);
+        Vector3 haciaCentro = ObjetoAnomalia.ObtenerCentroDeHabitacion(cuarto) - b.center;
+        haciaCentro.y = 0f;
+        if (haciaCentro.sqrMagnitude > 0.001f)
+            return Vector3.Dot(haciaCentro, ejeDelgado) >= 0f ? ejeDelgado : -ejeDelgado;
+        return CalcularDireccionFrontalMueble(b);
+    }
+
+    public void ConstruirHitboxPositivo()
     {
         BoxCollider bcDirecto = GetComponent<BoxCollider>();
         if (bcDirecto != null)
             bcDirecto.enabled = false;
 
+        Transform hijoAntiguo = transform.Find("Hitbox_VR_Positivo");
+        if (hijoAntiguo != null)
+        {
+            if (Application.isPlaying) Destroy(hijoAntiguo.gameObject);
+            else DestroyImmediate(hijoAntiguo.gameObject);
+        }
+
         MeshRenderer mr = GetComponent<MeshRenderer>();
         Bounds b = mr != null ? mr.bounds : new Bounds(transform.position, Vector3.one * 0.35f);
 
-        Transform hijoHitbox = transform.Find("Hitbox_VR_Positivo");
-        if (hijoHitbox == null)
+        GameObject contenedor = GameObject.Find("Contenedor_Hitboxes_Interactivos_VR");
+        if (contenedor == null)
+            contenedor = new GameObject("Contenedor_Hitboxes_Interactivos_VR");
+        contenedor.transform.position = Vector3.zero;
+        contenedor.transform.rotation = Quaternion.identity;
+        contenedor.transform.localScale = Vector3.one;
+
+        string nombreHitbox = $"Hitbox_Interactivo_{gameObject.name.Trim()}_{Mathf.RoundToInt(b.center.x * 100f)}_{Mathf.RoundToInt(b.center.y * 100f)}_{Mathf.RoundToInt(b.center.z * 100f)}";
+        Transform hitboxT = contenedor.transform.Find(nombreHitbox);
+        if (hitboxT == null)
         {
-            GameObject objHitbox = new GameObject("Hitbox_VR_Positivo");
+            GameObject objHitbox = new GameObject(nombreHitbox);
             objHitbox.layer = 0;
-            hijoHitbox = objHitbox.transform;
-            hijoHitbox.SetParent(transform, false);
+            hitboxT = objHitbox.transform;
+            hitboxT.SetParent(contenedor.transform, false);
         }
 
-        hijoHitbox.position = b.center;
-        hijoHitbox.rotation = Quaternion.identity;
+        bool esElectronicoFijo = (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo ||
+                                  tipoInteractivo == TipoInteractivoCasa.RadioSonido);
 
-        Vector3 ls = transform.lossyScale;
-        hijoHitbox.localScale = new Vector3(
-            Mathf.Abs(ls.x) > 0.0001f ? 1f / ls.x : 1f,
-            Mathf.Abs(ls.y) > 0.0001f ? 1f / ls.y : 1f,
-            Mathf.Abs(ls.z) > 0.0001f ? 1f / ls.z : 1f
-        );
+        Vector3 centroHitbox = b.center;
+        if (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo)
+            centroHitbox += direccionFrenteTV * 0.05f;
 
-        hitboxPositivo = hijoHitbox.GetComponent<BoxCollider>();
+        hitboxT.position = centroHitbox;
+        hitboxT.rotation = Quaternion.identity;
+        hitboxT.localScale = Vector3.one;
+
+        hitboxPositivo = hitboxT.GetComponent<BoxCollider>();
         if (hitboxPositivo == null)
-            hitboxPositivo = hijoHitbox.gameObject.AddComponent<BoxCollider>();
+            hitboxPositivo = hitboxT.gameObject.AddComponent<BoxCollider>();
 
-        hitboxPositivo.isTrigger = true;
+        // TVs y Radio usan collider sólido (no trigger) para que el rayo XR se ponga azul garantizado
+        hitboxPositivo.isTrigger = !esElectronicoFijo;
         hitboxPositivo.center = Vector3.zero;
+        float minDim = esElectronicoFijo ? 0.28f : 0.24f;
         hitboxPositivo.size = new Vector3(
-            Mathf.Max(b.size.x, 0.24f),
-            Mathf.Max(b.size.y, 0.24f),
-            Mathf.Max(b.size.z, 0.24f)
+            Mathf.Max(b.size.x, minDim),
+            Mathf.Max(b.size.y, minDim),
+            Mathf.Max(b.size.z, minDim)
         );
         hitboxPositivo.enabled = true;
 
@@ -618,6 +846,25 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
 
         interactable.colliders.Clear();
         interactable.colliders.Add(hitboxPositivo);
+        interactable.activated.RemoveListener(OnActivate);
+        interactable.activated.AddListener(OnActivate);
+        interactable.selectEntered.RemoveListener(OnSelectEntered);
+        interactable.selectEntered.AddListener(OnSelectEntered);
+
+        RegistrarInteractableEnManager();
+    }
+
+    private void RegistrarInteractableEnManager()
+    {
+        if (!Application.isPlaying || interactable == null || !interactable.isActiveAndEnabled) return;
+        XRInteractionManager mgr = interactable.interactionManager != null
+            ? interactable.interactionManager
+            : FindAnyObjectByType<XRInteractionManager>();
+        if (mgr != null)
+        {
+            mgr.UnregisterInteractable(interactable as IXRInteractable);
+            mgr.RegisterInteractable(interactable as IXRInteractable);
+        }
     }
 
     private void AsegurarAudio()
@@ -684,6 +931,12 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             clipBotonTV = CrearSonidoProcedural("TVSwitch", 640f, 880f, 0.08f, 0.35f);
     }
 
+    void Start()
+    {
+        if (hitboxPositivo != null && interactable != null)
+            RegistrarInteractableEnManager();
+    }
+
     void OnEnable()
     {
         if (!instanciasActivas.Contains(this))
@@ -693,8 +946,10 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             interactable = GetComponent<XRSimpleInteractable>();
         if (interactable != null)
         {
-            interactable.selectEntered.AddListener(OnSelect);
+            interactable.activated.RemoveListener(OnActivate);
             interactable.activated.AddListener(OnActivate);
+            interactable.selectEntered.RemoveListener(OnSelectEntered);
+            interactable.selectEntered.AddListener(OnSelectEntered);
         }
     }
 
@@ -704,25 +959,21 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
 
         if (interactable != null)
         {
-            interactable.selectEntered.RemoveListener(OnSelect);
             interactable.activated.RemoveListener(OnActivate);
+            interactable.selectEntered.RemoveListener(OnSelectEntered);
         }
     }
 
-    private void OnSelect(SelectEnterEventArgs args)
-    {
-        if (!InteractorUniversalVR.EstaDentroDeRangoYLineaDeVision(ObtenerPosicionMundial(), 2.0f, transform))
-            return;
-        if (args.interactorObject is XRBaseInputInteractor inputInteractor)
-            inputInteractor.SendHapticImpulse(0.45f, 0.10f);
-        AlternarEstado();
-    }
+    private void OnActivate(ActivateEventArgs args) => ProcesarEventoXR(args.interactorObject);
+    private void OnSelectEntered(SelectEnterEventArgs args) => ProcesarEventoXR(args.interactorObject);
 
-    private void OnActivate(ActivateEventArgs args)
+    private void ProcesarEventoXR(IXRInteractor interactor)
     {
-        if (!InteractorUniversalVR.EstaDentroDeRangoYLineaDeVision(ObtenerPosicionMundial(), 2.0f, transform))
+        float rangoMax = (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo ||
+                          tipoInteractivo == TipoInteractivoCasa.RadioSonido) ? 2.65f : 2.15f;
+        if (!InteractorUniversalVR.EstaDentroDeRangoYLineaDeVision(ObtenerPosicionMundial(), rangoMax, transform))
             return;
-        if (args.interactorObject is XRBaseInputInteractor inputInteractor)
+        if (interactor is XRBaseInputInteractor inputInteractor)
             inputInteractor.SendHapticImpulse(0.45f, 0.10f);
         AlternarEstado();
     }
@@ -731,7 +982,9 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
     {
         if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
             return;
-        if (!InteractorUniversalVR.EstaDentroDeRangoYLineaDeVision(ObtenerPosicionMundial(), 2.0f, transform))
+        float rangoMax = (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo ||
+                          tipoInteractivo == TipoInteractivoCasa.RadioSonido) ? 2.65f : 2.15f;
+        if (!InteractorUniversalVR.EstaDentroDeRangoYLineaDeVision(ObtenerPosicionMundial(), rangoMax, transform))
             return;
         AlternarEstado();
     }
@@ -763,6 +1016,8 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
 
         if (tipoInteractivo == TipoInteractivoCasa.CajonDeslizable)
         {
+            if (estaActivoOAbierto && piezaMovilCajon != null && !piezaMovilCajon.gameObject.activeSelf)
+                piezaMovilCajon.gameObject.SetActive(true);
             AudioClip c = clipCajonReal != null ? clipCajonReal : clipCajon;
             if (audioSource != null && c != null)
                 audioSource.PlayOneShot(c, 0.75f);
@@ -777,8 +1032,7 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
         {
             if (audioSource != null && clipBotonTV != null)
                 audioSource.PlayOneShot(clipBotonTV);
-            if (quadPantallaTV != null)
-                quadPantallaTV.SetActive(estaActivoOAbierto);
+            ActualizarMaterialPantallaTV(estaActivoOAbierto);
             if (luzInteriorOPantalla != null)
                 luzInteriorOPantalla.enabled = estaActivoOAbierto;
 
@@ -798,6 +1052,9 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
                     clipElegido = videoClipPersonalizado;
                 }
             }
+
+            if (estaActivoOAbierto && clipElegido != null)
+                AsegurarReproductorVideoTV();
 
             if (videoPlayerTV != null && clipElegido != null)
             {
@@ -823,7 +1080,7 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
                     audioEstaticaLoop.clip = clipEstaticaTV;
                     if (estaActivoOAbierto)
                     {
-                        audioEstaticaLoop.volume = 0.28f;
+                        audioEstaticaLoop.volume = 0.24f;
                         audioEstaticaLoop.Play();
                     }
                     else if (gameObject.activeInHierarchy)
@@ -964,9 +1221,17 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             float objetivo = estaActivoOAbierto ? 1f : 0f;
             if (Mathf.Abs(progresoActual - objetivo) > 0.002f)
             {
+                if (piezaMovilCajon != transform && !piezaMovilCajon.gameObject.activeSelf)
+                    piezaMovilCajon.gameObject.SetActive(true);
                 progresoActual = Mathf.Lerp(progresoActual, objetivo, 1f - Mathf.Exp(-10.5f * Time.deltaTime));
                 if (Mathf.Abs(progresoActual - objetivo) <= 0.004f) progresoActual = objetivo;
                 piezaMovilCajon.position = posCerradaMundial + direccionDeslizamientoMundial * (progresoActual * distanciaAperturaCajon);
+            }
+            if (piezaMovilCajon != transform)
+            {
+                bool debeVerse = estaActivoOAbierto || progresoActual > 0.005f;
+                if (piezaMovilCajon.gameObject.activeSelf != debeVerse)
+                    piezaMovilCajon.gameObject.SetActive(debeVerse);
             }
         }
         else if (tipoInteractivo == TipoInteractivoCasa.PuertaElectrodomesticoOGabinete)
@@ -983,8 +1248,35 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
                 transform.rotation = rotGiro * rotCerradaMundial;
             }
         }
-        else if (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo && estaActivoOAbierto)
+        else if (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo)
         {
+            bool pausadoPorSistema = VRPauseMenu.IsMenuOpen || FinalTurnoVR.EstaEnSecuenciaFinal;
+            if (pausadoPorSistema)
+            {
+                if (videoPlayerTV != null && videoPlayerTV.isPlaying)
+                {
+                    videoPlayerTV.Pause();
+                    audioTvPausadoPorMenu = true;
+                }
+                if (audioEstaticaLoop != null && audioEstaticaLoop.isPlaying)
+                    audioEstaticaLoop.Pause();
+                return;
+            }
+
+            if (audioTvPausadoPorMenu)
+            {
+                audioTvPausadoPorMenu = false;
+                if (estaActivoOAbierto && InterruptorLuz.EnergiaGeneralCasaActiva && videoPlayerTV != null && videoPlayerTV.clip != null)
+                    videoPlayerTV.Play();
+            }
+
+            if (audioVideoTV != null && Camera.main != null)
+            {
+                bool mismoPiso = (Camera.main.transform.position.y >= 3.15f) == (transform.position.y >= 3.15f);
+                audioVideoTV.volume = mismoPiso ? 0.34f : 0.03f;
+            }
+
+            if (!estaActivoOAbierto) return;
             if (videoPlayerTV != null && videoPlayerTV.clip != null) return;
 
             Texture2D[] frames = (framesGifPersonalizado != null && framesGifPersonalizado.Length > 0 && framesGifPersonalizado[0] != null)

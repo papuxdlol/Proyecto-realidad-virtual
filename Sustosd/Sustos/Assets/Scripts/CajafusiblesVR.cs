@@ -33,6 +33,9 @@ public class CajaFusiblesVR : MonoBehaviour
         anomaliaApagon = GetComponent<ObjetoAnomalia>();
         interactable = GetComponent<XRSimpleInteractable>();
 
+        // Pegar el tablero delgado al muro para que no sobresalga ni el LED ilumine todo el garaje
+        transform.localScale = new Vector3(0.32f, 0.42f, 0.055f);
+
         if (palancaVisual == null)
         {
             Transform piv = transform.Find("Pivote_Palanca");
@@ -42,11 +45,10 @@ public class CajaFusiblesVR : MonoBehaviour
         if (luzIndicadora == null)
             luzIndicadora = GetComponentInChildren<Light>(true);
 
-        // Calibrar el LED indicador para que sea un foco pequeño de tablero y no ilumine todo el garaje de verde
         if (luzIndicadora != null)
         {
-            luzIndicadora.intensity = 0.35f;
-            luzIndicadora.range = 0.85f;
+            luzIndicadora.intensity = 0.07f;
+            luzIndicadora.range = 0.26f;
             luzIndicadora.shadows = LightShadows.None;
         }
 
@@ -67,9 +69,9 @@ public class CajaFusiblesVR : MonoBehaviour
         if (bc == null)
             bc = gameObject.AddComponent<BoxCollider>();
 
-        bc.isTrigger = false;
-        bc.size = new Vector3(1.5f, 1.4f, 2.4f);
-        bc.center = new Vector3(0f, 0f, -0.3f);
+        bc.isTrigger = true;
+        bc.size = new Vector3(1.15f, 1.15f, 1.30f);
+        bc.center = Vector3.zero;
         bc.enabled = true;
 
         if (interactable != null)
@@ -96,7 +98,6 @@ public class CajaFusiblesVR : MonoBehaviour
 
         if (interactable != null)
         {
-            interactable.selectEntered.AddListener(AlTirarPalanca);
             interactable.activated.AddListener(AlActivarPalanca);
         }
     }
@@ -105,7 +106,6 @@ public class CajaFusiblesVR : MonoBehaviour
     {
         if (interactable != null)
         {
-            interactable.selectEntered.RemoveListener(AlTirarPalanca);
             interactable.activated.RemoveListener(AlActivarPalanca);
         }
     }
@@ -151,8 +151,8 @@ public class CajaFusiblesVR : MonoBehaviour
         if (luzIndicadora != null)
         {
             luzIndicadora.color = palancaAbajo ? new Color(1f, 0.15f, 0.15f) : new Color(0.15f, 0.95f, 0.25f);
-            luzIndicadora.intensity = 0.35f;
-            luzIndicadora.range = 0.85f;
+            luzIndicadora.intensity = 0.07f;
+            luzIndicadora.range = 0.26f;
         }
     }
 

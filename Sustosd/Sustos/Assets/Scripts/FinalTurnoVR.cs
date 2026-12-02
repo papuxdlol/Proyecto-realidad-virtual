@@ -62,12 +62,17 @@ public class FinalTurnoVR : MonoBehaviour
     private Font fuenteSerifReloj6AM;
     private string textoMonologoBase = "";
 
-    // Soporte completo para mandos Meta Quest 2 en Death Screen y Win Screen
+    // Soporte completo para mandos Meta Quest 2 (ambos láseres + joystick + gatillo/botón A) en Death Screen y Win Screen
     private readonly List<Button> botonesFinalesActivos = new List<Button>();
     private Button botonHoverActual;
+    private int indiceSeleccionadoFinal = 0;
+    private float cooldownStickFinal = 0f;
     private GameObject punteroLaserFinalObj;
     private LineRenderer lineaLaserFinal;
     private Transform puntoReticleLaserFinal;
+    private GameObject punteroLaserIzqObj;
+    private LineRenderer lineaLaserIzq;
+    private Transform puntoReticleIzq;
     private float tiempoPanelInteractivoActivo = -10f;
     private bool btnPrimarioPrevio = false;
     private bool btnSecundarioPrevio = false;
@@ -102,6 +107,8 @@ public class FinalTurnoVR : MonoBehaviour
         LimpiarTexturasTemporalesVHS();
         if (punteroLaserFinalObj != null)
             Destroy(punteroLaserFinalObj);
+        if (punteroLaserIzqObj != null)
+            Destroy(punteroLaserIzqObj);
         if (Instancia == this)
         {
             EstaEnSecuenciaFinal = false;
@@ -130,10 +137,12 @@ public class FinalTurnoVR : MonoBehaviour
         {
             if (punteroLaserFinalObj != null && punteroLaserFinalObj.activeSelf)
                 punteroLaserFinalObj.SetActive(false);
+            if (punteroLaserIzqObj != null && punteroLaserIzqObj.activeSelf)
+                punteroLaserIzqObj.SetActive(false);
             return;
         }
 
-        // 1. Actualizar puntero láser VR visible en CapaUI + disparo directo por rayo sobre los botones para Meta Quest 2
+        // 1. Puntero láser dual (mano izquierda y derecha) + navegación con joystick + confirmación con Gatillo o Botón A
         ActualizarPunteroLaserQuest2YHover();
 
         // 2. Atajos de teclado (Simulador PC)
@@ -154,26 +163,16 @@ public class FinalTurnoVR : MonoBehaviour
             }
         }
 
-        // 3. Atajos directos en botones A/X y B/Y de Meta Quest 2 (con pequeño margen anti-accidente tras terminar el clip)
+        // 3. Botón B/Y en Meta Quest 2 regresa directo al Menú Principal (Botón A/X confirma el botón seleccionado, jamás fuerza Reintentar)
         if (Time.unscaledTime - tiempoPanelInteractivoActivo >= 0.55f)
         {
-            bool primarioNow = LeerBotonDispositivoVR(UnityEngine.XR.CommonUsages.primaryButton);
             bool secundarioNow = LeerBotonDispositivoVR(UnityEngine.XR.CommonUsages.secondaryButton);
-
-            if (primarioNow && !btnPrimarioPrevio)
-            {
-                btnPrimarioPrevio = primarioNow;
-                if (derrotaInteractiva) ReintentarTurno();
-                else if (victoriaInteractiva) IrAlMenuPrincipal();
-                return;
-            }
             if (secundarioNow && !btnSecundarioPrevio)
             {
-                btnSecundarioPrevio = secundarioNow;
+                btnSecundarioPrevio = true;
                 IrAlMenuPrincipal();
                 return;
             }
-            btnPrimarioPrevio = primarioNow;
             btnSecundarioPrevio = secundarioNow;
         }
     }
@@ -261,6 +260,7 @@ public class FinalTurnoVR : MonoBehaviour
     {
         Camera cam = Camera.main != null ? Camera.main : FindAnyObjectByType<Camera>();
         SilenciarAudiosDeLaCasa();
+        OcultarOtrosCanvasYCalloutsDuranteFinal();
         DeshabilitarRayosUIDuranteCinematica();
         LimpiarTexturasTemporalesVHS();
 
@@ -745,6 +745,7 @@ public class FinalTurnoVR : MonoBehaviour
     {
         Camera cam = Camera.main != null ? Camera.main : FindAnyObjectByType<Camera>();
         SilenciarAudiosDeLaCasa();
+        OcultarOtrosCanvasYCalloutsDuranteFinal();
         DeshabilitarRayosUIDuranteCinematica();
 
         if (TabletSistemaVR.Instancia != null)
@@ -1140,9 +1141,12 @@ public class FinalTurnoVR : MonoBehaviour
                 if (shLit != null)
                 {
                     matEsculturaTemporal = new Material(shLit) { name = "Temp_VHS_Sculpt" };
-                    matEsculturaTemporal.SetColor("_BaseColor", new Color(0.30f, 0.30f, 0.33f, 1f));
-                    matEsculturaTemporal.color = new Color(0.30f, 0.30f, 0.33f, 1f);
-                    matEsculturaTemporal.SetFloat("_Smoothness", 0.38f);
+                    Color colSculpt = (tipo == TipoAnomalia.Preacher)
+                        ? new Color(0.08f, 0.08f, 0.09f, 1f)
+                        : new Color(0.30f, 0.30f, 0.33f, 1f);
+                    matEsculturaTemporal.SetColor("_BaseColor", colSculpt);
+                    matEsculturaTemporal.color = colSculpt;
+                    matEsculturaTemporal.SetFloat("_Smoothness", (tipo == TipoAnomalia.Preacher) ? 0.16f : 0.38f);
 
                     foreach (Renderer r in modeloScreamer.GetComponentsInChildren<Renderer>(false))
                     {
@@ -1171,15 +1175,9 @@ public class FinalTurnoVR : MonoBehaviour
                 }
             }
 
-            // Determinar el centro exacto de la CABEZA para un close-up de terror estilo cámara de seguridad
-            Renderer[] rends = modeloScreamer.GetComponentsInChildren<Renderer>(false);
-            Bounds b = rends.Length > 0 ? rends[0].bounds : new Bounds(modeloScreamer.transform.position, Vector3.one * 0.5f);
-            for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
-
+            // Determinar el centro exacto de la CABEZA/ROSTRO (priorizando PR_Rostro) para el close-up VHS
             Transform huesoCabeza = BuscarHuesoCabeza(modeloScreamer.transform);
-            Vector3 focoRostro = (huesoCabeza != null)
-                ? huesoCabeza.position + Vector3.up * 0.035f
-                : new Vector3(b.center.x, b.min.y + b.size.y * 0.89f, b.center.z);
+            Vector3 focoRostro = ObtenerPosicionRostroEnVivo(modeloScreamer, huesoCabeza);
 
             Transform refDir = Camera.main != null ? Camera.main.transform : transform;
             Vector3 haciaCamara = -refDir.forward;
@@ -1189,7 +1187,7 @@ public class FinalTurnoVR : MonoBehaviour
             // Encuadre close-up ligeramente angulado y con leve inclinación holandesa como en el video original
             GameObject camObj = new GameObject("Cam_Snapshot_VHS");
             camObj.transform.position = focoRostro + haciaCamara * 0.42f + derechaCam * 0.055f + arribaCam * 0.02f;
-            camObj.transform.rotation = Quaternion.LookRotation((focoRostro - Vector3.up * 0.02f) - camObj.transform.position, arribaCam)
+            camObj.transform.rotation = Quaternion.LookRotation((focoRostro - Vector3.up * 0.01f) - camObj.transform.position, arribaCam)
                                       * Quaternion.Euler(0f, 0f, 6.5f);
 
             // Luz principal rasante lateral-superior + contraluz tenue para recortar facciones sobre fondo #000000
@@ -1198,7 +1196,7 @@ public class FinalTurnoVR : MonoBehaviour
             Light lKey = luzKeyObj.AddComponent<Light>();
             lKey.type = LightType.Point;
             lKey.color = Color.white;
-            lKey.intensity = (tipo == TipoAnomalia.PureForm) ? 3.2f : 5.2f;
+            lKey.intensity = (tipo == TipoAnomalia.Preacher) ? 2.1f : ((tipo == TipoAnomalia.PureForm) ? 3.2f : 5.2f);
             lKey.range = 2.4f;
             lKey.renderMode = LightRenderMode.ForcePixel;
             lKey.cullingMask = (1 << CapaScreamer);
@@ -1208,7 +1206,7 @@ public class FinalTurnoVR : MonoBehaviour
             Light lRim = luzRimObj.AddComponent<Light>();
             lRim.type = LightType.Point;
             lRim.color = Color.white;
-            lRim.intensity = (tipo == TipoAnomalia.PureForm) ? 1.15f : 2.2f;
+            lRim.intensity = (tipo == TipoAnomalia.Preacher) ? 0.75f : ((tipo == TipoAnomalia.PureForm) ? 1.15f : 2.2f);
             lRim.range = 2.0f;
             lRim.renderMode = LightRenderMode.ForcePixel;
             lRim.cullingMask = (1 << CapaScreamer);
@@ -1582,8 +1580,8 @@ public class FinalTurnoVR : MonoBehaviour
             "Lo siento, vigilante. Desearía haber podido\n" +
             "hacer algo más por ti.";
 
-        Vector2 tamTexto = new Vector2(520f, 460f);
-        Vector2 posTexto = new Vector2(-202f, 8f);
+        Vector2 tamTexto = new Vector2(445f, 430f);
+        Vector2 posTexto = new Vector2(-218f, 8f);
 
         txtMonologoCanalAzul = CrearTextoUI(
             canvasFinal.transform,
@@ -1591,7 +1589,7 @@ public class FinalTurnoVR : MonoBehaviour
             textoMonologoBase,
             posTexto + new Vector2(-3.4f, -0.5f),
             tamTexto,
-            22,
+            19,
             TextAnchor.MiddleLeft,
             new Color(0.14f, 0.34f, 1.0f, 0.88f),
             FontStyle.Normal,
@@ -1605,7 +1603,7 @@ public class FinalTurnoVR : MonoBehaviour
             textoMonologoBase,
             posTexto + new Vector2(3.1f, 1.0f),
             tamTexto,
-            22,
+            19,
             TextAnchor.MiddleLeft,
             new Color(0.94f, 0.16f, 0.12f, 0.82f),
             FontStyle.Normal,
@@ -1619,7 +1617,7 @@ public class FinalTurnoVR : MonoBehaviour
             textoMonologoBase,
             posTexto,
             tamTexto,
-            22,
+            19,
             TextAnchor.MiddleLeft,
             new Color(0.94f, 0.94f, 0.89f, 1f),
             FontStyle.Normal,
@@ -1666,12 +1664,12 @@ public class FinalTurnoVR : MonoBehaviour
             new Vector2(0f, 42f), new Vector2(820f, 96f), 23, TextAnchor.MiddleCenter,
             new Color(0.82f, 0.82f, 0.84f, 1f), FontStyle.Normal, fontTerror);
 
-        Button btnReintentar = CrearBotonUI(panelBotonesDerrota.transform, "Btn_Reintentar", "[ REINTENTAR TURNO ]  (Gatillo / A / R)",
+        Button btnReintentar = CrearBotonUI(panelBotonesDerrota.transform, "Btn_Reintentar", "[ REINTENTAR TURNO ]  (R)",
             new Vector2(0f, -45f), new Vector2(520f, 64f),
             new Color(0.50f, 0.12f, 0.15f, 1f), Color.white, 26, ReintentarTurno, fontTerror);
         botonesFinalesActivos.Add(btnReintentar);
 
-        Button btnMenuDerrota = CrearBotonUI(panelBotonesDerrota.transform, "Btn_MenuPrincipal", "[ IR AL MENÚ PRINCIPAL ]  (Gatillo / B / M)",
+        Button btnMenuDerrota = CrearBotonUI(panelBotonesDerrota.transform, "Btn_MenuPrincipal", "[ IR AL MENÚ PRINCIPAL ]  (M / B)",
             new Vector2(0f, -125f), new Vector2(520f, 64f),
             new Color(0.14f, 0.16f, 0.20f, 1f), new Color(0.92f, 0.92f, 0.94f, 1f), 26, IrAlMenuPrincipal, fontTerror);
         botonesFinalesActivos.Add(btnMenuDerrota);
@@ -1722,7 +1720,7 @@ public class FinalTurnoVR : MonoBehaviour
             new Vector2(0f, 12f), new Vector2(740f, 215f), 25, TextAnchor.MiddleCenter,
             Color.white, FontStyle.Normal, fontTerror);
 
-        Button btnSalirVictoria = CrearBotonUI(panelVictoria.transform, "Btn_SalirMenu_Victoria", "[ IR AL MENÚ PRINCIPAL ]  (Gatillo / A / B / M)",
+        Button btnSalirVictoria = CrearBotonUI(panelVictoria.transform, "Btn_SalirMenu_Victoria", "[ IR AL MENÚ PRINCIPAL ]  (M / A / B)",
             new Vector2(0f, -140f), new Vector2(540f, 66f),
             new Color(0.15f, 0.44f, 0.22f, 1f), Color.white, 27, IrAlMenuPrincipal, fontTerror);
         botonesFinalesActivos.Add(btnSalirVictoria);
@@ -1751,6 +1749,29 @@ public class FinalTurnoVR : MonoBehaviour
             if (todos[i] != null && todos[i] != fuenteAudioFinal)
                 todos[i].Stop();
         }
+
+        UnityEngine.Video.VideoPlayer[] videos = FindObjectsByType<UnityEngine.Video.VideoPlayer>(FindObjectsInactive.Include);
+        for (int i = 0; i < videos.Length; i++)
+        {
+            if (videos[i] != null)
+                videos[i].Stop();
+        }
+    }
+
+    private void OcultarOtrosCanvasYCalloutsDuranteFinal()
+    {
+        CiudadCameraLook.NormalizarInteractoresYCalloutsQuest2();
+        Canvas[] todosCanvas = FindObjectsByType<Canvas>(FindObjectsInactive.Include);
+        for (int i = 0; i < todosCanvas.Length; i++)
+        {
+            Canvas c = todosCanvas[i];
+            if (c == null || c == canvasFinal) continue;
+            c.gameObject.SetActive(false);
+        }
+
+        GameObject ind = GameObject.Find("Indicador_Enfoque_VR");
+        if (ind != null)
+            ind.SetActive(false);
     }
 
     private void DeshabilitarRayosUIDuranteCinematica()
@@ -1764,17 +1785,18 @@ public class FinalTurnoVR : MonoBehaviour
 
     private void HabilitarRayosUIMandos()
     {
+        OcultarOtrosCanvasYCalloutsDuranteFinal();
         tiempoPanelInteractivoActivo = Time.unscaledTime;
         btnPrimarioPrevio = true;
         btnSecundarioPrevio = true;
         btnTriggerPrevio = true;
+        indiceSeleccionadoFinal = 0;
 
         if (canvasFinal != null)
         {
             Camera cam = Camera.main;
             if (cam != null)
             {
-                // Desacoplar ligeramente del seguimiento estricto de cabeza para poder apuntar cómodo con las manos en Quest 2
                 canvasFinal.transform.SetParent(null, true);
                 Vector3 fwd = cam.transform.forward;
                 fwd.y = Mathf.Clamp(fwd.y, -0.20f, 0.20f);
@@ -1811,61 +1833,68 @@ public class FinalTurnoVR : MonoBehaviour
         }
     }
 
-    private void AsegurarPunteroLaserFinalUI()
+    private void AsegurarPunteroLaserPorMano(bool izquierdo, ref GameObject obj, ref LineRenderer linea, ref Transform reticle)
     {
-        if (punteroLaserFinalObj != null) return;
+        if (obj != null) return;
 
-        punteroLaserFinalObj = new GameObject("Puntero_Laser_Final_Quest2");
-        punteroLaserFinalObj.layer = CapaUI;
+        obj = new GameObject(izquierdo ? "Puntero_Laser_Final_Izq_Quest2" : "Puntero_Laser_Final_Quest2");
+        obj.layer = CapaUI;
 
-        lineaLaserFinal = punteroLaserFinalObj.AddComponent<LineRenderer>();
-        lineaLaserFinal.useWorldSpace = true;
-        lineaLaserFinal.positionCount = 2;
-        lineaLaserFinal.startWidth = 0.0045f;
-        lineaLaserFinal.endWidth = 0.002f;
-        lineaLaserFinal.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        lineaLaserFinal.receiveShadows = false;
+        linea = obj.AddComponent<LineRenderer>();
+        linea.useWorldSpace = true;
+        linea.positionCount = 2;
+        linea.startWidth = 0.0045f;
+        linea.endWidth = 0.002f;
+        linea.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        linea.receiveShadows = false;
 
-        Shader sh = Shader.Find("Sprites/Default");
-        if (sh == null) sh = Shader.Find("Universal Render Pipeline/Unlit");
+        Shader sh = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit");
         if (sh != null)
-        {
-            Material mat = new Material(sh) { color = new Color(0.95f, 0.25f, 0.25f, 0.92f) };
-            lineaLaserFinal.sharedMaterial = mat;
-        }
+            linea.sharedMaterial = new Material(sh) { color = new Color(0.95f, 0.25f, 0.25f, 0.92f) };
 
         GameObject dot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
         dot.name = "Reticle_Final_VR";
         dot.layer = CapaUI;
         Destroy(dot.GetComponent<Collider>());
-        dot.transform.SetParent(punteroLaserFinalObj.transform, false);
+        dot.transform.SetParent(obj.transform, false);
         dot.transform.localScale = Vector3.one * 0.018f;
         Renderer dr = dot.GetComponent<Renderer>();
         if (dr != null && sh != null)
             dr.sharedMaterial = new Material(sh) { color = Color.white };
-        puntoReticleLaserFinal = dot.transform;
+        reticle = dot.transform;
     }
 
-    private bool ObtenerRayoMandoVR(out Vector3 origen, out Vector3 direccion, out UnityEngine.XR.InputDevice dispositivoUsado, out bool gatilloPresionado)
+    private static Transform ObtenerTransformApunteReal(XRBaseInteractor inter)
+    {
+        if (inter is XRRayInteractor ray && ray.rayOriginTransform != null)
+            return ray.rayOriginTransform;
+
+        var flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var pRay = inter.GetType().GetProperty("rayOriginTransform", flags);
+        if (pRay != null && pRay.GetValue(inter, null) is Transform trRay && trRay != null)
+            return trRay;
+
+        Transform h = inter.transform.Find("Ray Origin");
+        if (h != null) return h;
+
+        return inter.transform;
+    }
+
+    private bool ObtenerRayoEspecificoManoVR(bool izquierdo, out Vector3 origen, out Vector3 direccion, out UnityEngine.XR.InputDevice dev, out bool gatilloPresionado)
     {
         origen = Vector3.zero;
         direccion = Vector3.forward;
-        dispositivoUsado = default;
         gatilloPresionado = false;
 
         if (!rightHandDevice.isValid) rightHandDevice = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.RightHand);
         if (!leftHandDevice.isValid) leftHandDevice = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.LeftHand);
 
-        bool rTrig = rightHandDevice.isValid &&
-            ((rightHandDevice.TryGetFeatureValue(UnityEngine.XR.CommonUsages.triggerButton, out bool rtB) && rtB) ||
-             (rightHandDevice.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out float rtF) && rtF > 0.72f));
-        bool lTrig = leftHandDevice.isValid &&
-            ((leftHandDevice.TryGetFeatureValue(UnityEngine.XR.CommonUsages.triggerButton, out bool ltB) && ltB) ||
-             (leftHandDevice.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out float ltF) && ltF > 0.72f));
+        dev = izquierdo ? leftHandDevice : rightHandDevice;
+        gatilloPresionado = dev.isValid &&
+            ((dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.triggerButton, out bool tb) && tb) ||
+             (dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out float tf) && tf > 0.72f));
 
-        bool preferirIzquierda = lTrig && !rTrig;
-
-        Transform candidato = null;
+        Transform mejorTr = null;
         int mejorScore = -1;
         foreach (XRBaseInteractor inter in FindObjectsByType<XRBaseInteractor>(FindObjectsInactive.Exclude))
         {
@@ -1875,39 +1904,31 @@ public class FinalTurnoVR : MonoBehaviour
             string ruta = n + (raiz.parent != null ? (" " + raiz.parent.name.ToLowerInvariant()) : "");
             if (ruta.Contains("poke") || ruta.Contains("direct") || ruta.Contains("socket")) continue;
 
-            int score = 1;
             bool esDer = ruta.Contains("right") || ruta.Contains("der");
             bool esIzq = ruta.Contains("left") || ruta.Contains("izq");
-            if (preferirIzquierda && esIzq) score += 10;
-            else if (!preferirIzquierda && esDer) score += 10;
+            if (izquierdo != esIzq && !(!esIzq && !esDer)) continue;
+
+            int score = 1;
+            if ((izquierdo && esIzq) || (!izquierdo && esDer)) score += 10;
             if (inter is XRRayInteractor || ruta.Contains("near") || ruta.Contains("ray")) score += 5;
 
             if (score > mejorScore)
             {
                 mejorScore = score;
-                candidato = inter.transform;
+                mejorTr = ObtenerTransformApunteReal(inter);
             }
         }
 
-        dispositivoUsado = preferirIzquierda
-            ? (leftHandDevice.isValid ? leftHandDevice : rightHandDevice)
-            : (rightHandDevice.isValid ? rightHandDevice : leftHandDevice);
-        gatilloPresionado = rTrig || lTrig;
-
-        if (candidato != null)
+        if (mejorTr != null)
         {
-            origen = candidato.position;
-            direccion = candidato.forward;
+            origen = mejorTr.position;
+            direccion = mejorTr.forward;
             return true;
         }
 
-        UnityEngine.XR.InputDevice devPose = preferirIzquierda
-            ? (leftHandDevice.isValid ? leftHandDevice : rightHandDevice)
-            : (rightHandDevice.isValid ? rightHandDevice : leftHandDevice);
-
-        if (devPose.isValid &&
-            devPose.TryGetFeatureValue(UnityEngine.XR.CommonUsages.devicePosition, out Vector3 locPos) &&
-            devPose.TryGetFeatureValue(UnityEngine.XR.CommonUsages.deviceRotation, out Quaternion locRot))
+        if (dev.isValid &&
+            dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.devicePosition, out Vector3 locPos) &&
+            dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.deviceRotation, out Quaternion locRot))
         {
             Camera cam = Camera.main;
             Transform xrSpace = cam != null ? cam.transform.parent : null;
@@ -1919,26 +1940,21 @@ public class FinalTurnoVR : MonoBehaviour
         return false;
     }
 
-    private void ActualizarPunteroLaserQuest2YHover()
+    private Button EvaluarRayoSobreBotones(bool izquierdo, ref GameObject obj, ref LineRenderer linea, ref Transform reticle, out UnityEngine.XR.InputDevice dev, out bool gatilloAhora)
     {
-        if (canvasFinal == null || botonesFinalesActivos.Count == 0)
-            return;
-
-        if (!ObtenerRayoMandoVR(out Vector3 origen, out Vector3 dir, out UnityEngine.XR.InputDevice dev, out bool gatilloAhora))
+        if (!ObtenerRayoEspecificoManoVR(izquierdo, out Vector3 origen, out Vector3 dir, out dev, out gatilloAhora))
         {
-            if (punteroLaserFinalObj != null && punteroLaserFinalObj.activeSelf)
-                punteroLaserFinalObj.SetActive(false);
-            return;
+            if (obj != null && obj.activeSelf) obj.SetActive(false);
+            return null;
         }
 
-        AsegurarPunteroLaserFinalUI();
-        if (!punteroLaserFinalObj.activeSelf)
-            punteroLaserFinalObj.SetActive(true);
+        AsegurarPunteroLaserPorMano(izquierdo, ref obj, ref linea, ref reticle);
+        if (!obj.activeSelf) obj.SetActive(true);
 
         Plane planoCanvas = new Plane(-canvasFinal.transform.forward, canvasFinal.transform.position);
         Ray rayo = new Ray(origen, dir);
         Vector3 puntoFinal = origen + dir * 2.5f;
-        Button hoverNuevo = null;
+        Button hover = null;
 
         if (planoCanvas.Raycast(rayo, out float dist) && dist > 0.05f && dist < 8f)
         {
@@ -1952,46 +1968,113 @@ public class FinalTurnoVR : MonoBehaviour
                 Vector3 localHit = brt.InverseTransformPoint(puntoFinal);
                 if (brt.rect.Contains(new Vector2(localHit.x, localHit.y)))
                 {
-                    hoverNuevo = b;
+                    hover = b;
                     break;
                 }
             }
         }
 
-        if (lineaLaserFinal != null)
+        if (linea != null)
         {
-            lineaLaserFinal.SetPosition(0, origen);
-            lineaLaserFinal.SetPosition(1, puntoFinal);
-            Color colRayo = hoverNuevo != null ? new Color(0.35f, 1f, 0.55f, 0.96f) : new Color(0.95f, 0.25f, 0.25f, 0.90f);
-            lineaLaserFinal.startColor = colRayo;
-            lineaLaserFinal.endColor = colRayo;
+            linea.SetPosition(0, origen);
+            linea.SetPosition(1, puntoFinal);
+            Color colRayo = hover != null ? new Color(0.35f, 1f, 0.55f, 0.96f) : new Color(0.95f, 0.25f, 0.25f, 0.90f);
+            linea.startColor = colRayo;
+            linea.endColor = colRayo;
         }
-        if (puntoReticleLaserFinal != null)
+        if (reticle != null)
         {
-            puntoReticleLaserFinal.position = puntoFinal - dir * 0.008f;
-            puntoReticleLaserFinal.localScale = Vector3.one * (hoverNuevo != null ? 0.024f : 0.014f);
+            reticle.position = puntoFinal - dir * 0.008f;
+            reticle.localScale = Vector3.one * (hover != null ? 0.024f : 0.014f);
         }
 
-        if (hoverNuevo != botonHoverActual)
+        return hover;
+    }
+
+    private void ActualizarPunteroLaserQuest2YHover()
+    {
+        if (canvasFinal == null || botonesFinalesActivos.Count == 0)
+            return;
+
+        Button hoverDer = EvaluarRayoSobreBotones(false, ref punteroLaserFinalObj, ref lineaLaserFinal, ref puntoReticleLaserFinal, out UnityEngine.XR.InputDevice devDer, out bool trigDer);
+        Button hoverIzq = EvaluarRayoSobreBotones(true, ref punteroLaserIzqObj, ref lineaLaserIzq, ref puntoReticleIzq, out UnityEngine.XR.InputDevice devIzq, out bool trigIzq);
+
+        // Construir lista de botones visibles actualmente
+        List<Button> visibles = new List<Button>();
+        for (int i = 0; i < botonesFinalesActivos.Count; i++)
         {
-            if (botonHoverActual != null)
-                botonHoverActual.transform.localScale = Vector3.one;
-            botonHoverActual = hoverNuevo;
-            if (botonHoverActual != null)
+            Button b = botonesFinalesActivos[i];
+            if (b != null && b.gameObject.activeInHierarchy && b.interactable)
+                visibles.Add(b);
+        }
+        if (visibles.Count == 0) return;
+
+        // Navegación alternativa con joystick arriba/abajo para mayor comodidad
+        if (Time.unscaledTime >= cooldownStickFinal)
+        {
+            float ejeY = 0f;
+            if (rightHandDevice.isValid && rightHandDevice.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primary2DAxis, out Vector2 sr) && Mathf.Abs(sr.y) > 0.62f)
+                ejeY = sr.y;
+            else if (leftHandDevice.isValid && leftHandDevice.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primary2DAxis, out Vector2 sl) && Mathf.Abs(sl.y) > 0.62f)
+                ejeY = sl.y;
+
+            if (Mathf.Abs(ejeY) > 0.62f)
             {
-                botonHoverActual.transform.localScale = Vector3.one * 1.06f;
-                if (dev.isValid) dev.SendHapticImpulse(0, 0.28f, 0.035f);
+                cooldownStickFinal = Time.unscaledTime + 0.26f;
+                int delta = ejeY > 0f ? -1 : 1;
+                indiceSeleccionadoFinal = ((indiceSeleccionadoFinal + delta) % visibles.Count + visibles.Count) % visibles.Count;
+                if (devDer.isValid) devDer.SendHapticImpulse(0, 0.20f, 0.03f);
             }
         }
 
-        if (gatilloAhora && !btnTriggerPrevio && Time.unscaledTime - tiempoPanelInteractivoActivo >= 0.45f && botonHoverActual != null)
+        Button hoverPorRayo = hoverDer != null ? hoverDer : hoverIzq;
+        if (hoverPorRayo != null)
         {
-            btnTriggerPrevio = true;
-            if (dev.isValid) dev.SendHapticImpulse(0, 0.55f, 0.06f);
-            botonHoverActual.onClick.Invoke();
-            return;
+            int idxHit = visibles.IndexOf(hoverPorRayo);
+            if (idxHit >= 0) indiceSeleccionadoFinal = idxHit;
+        }
+        else
+        {
+            indiceSeleccionadoFinal = Mathf.Clamp(indiceSeleccionadoFinal, 0, visibles.Count - 1);
+        }
+
+        Button seleccionado = hoverPorRayo != null ? hoverPorRayo : visibles[indiceSeleccionadoFinal];
+        if (seleccionado != botonHoverActual)
+        {
+            if (botonHoverActual != null)
+                botonHoverActual.transform.localScale = Vector3.one;
+            botonHoverActual = seleccionado;
+            if (botonHoverActual != null)
+            {
+                botonHoverActual.transform.localScale = Vector3.one * 1.07f;
+                if (hoverDer != null && devDer.isValid) devDer.SendHapticImpulse(0, 0.28f, 0.035f);
+                else if (hoverIzq != null && devIzq.isValid) devIzq.SendHapticImpulse(0, 0.28f, 0.035f);
+            }
+        }
+
+        bool gatilloAhora = trigDer || trigIzq;
+        bool primarioAhora = LeerBotonDispositivoVR(UnityEngine.XR.CommonUsages.primaryButton);
+
+        if (Time.unscaledTime - tiempoPanelInteractivoActivo >= 0.45f)
+        {
+            if (gatilloAhora && !btnTriggerPrevio && hoverPorRayo != null)
+            {
+                btnTriggerPrevio = true;
+                if (trigDer && devDer.isValid) devDer.SendHapticImpulse(0, 0.55f, 0.06f);
+                else if (trigIzq && devIzq.isValid) devIzq.SendHapticImpulse(0, 0.55f, 0.06f);
+                hoverPorRayo.onClick.Invoke();
+                return;
+            }
+            if (primarioAhora && !btnPrimarioPrevio && botonHoverActual != null)
+            {
+                btnPrimarioPrevio = true;
+                if (devDer.isValid) devDer.SendHapticImpulse(0, 0.55f, 0.06f);
+                botonHoverActual.onClick.Invoke();
+                return;
+            }
         }
         btnTriggerPrevio = gatilloAhora;
+        btnPrimarioPrevio = primarioAhora;
     }
 
     private static Image CrearImagenUI(Transform padre, string nombre, Vector2 size, Vector2 pos, Color col)

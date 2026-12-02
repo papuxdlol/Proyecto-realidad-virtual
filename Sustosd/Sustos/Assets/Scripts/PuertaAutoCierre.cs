@@ -48,11 +48,14 @@ public class PuertaAutoCierre : MonoBehaviour
     private IXRInteractor interactorAgarrando;
     private Transform transformManoAgarrando;
     private Vector3 posManoInicioAgarre;
+    private Vector3 posManoFiltrada;
     private float tiempoInicioAgarre = -10f;
     private float anguloInicioAgarre = 0f;
     private float ultimoAnguloHaptic = 0f;
     private bool arrastrandoConManoVR = false;
     private bool sonidoArrastreReproducido = false;
+    private CharacterController cachePlayerCC;
+    private bool colisionJugadorIgnorada = false;
 
     private static AudioClip clipPuertaProcedural;
 
@@ -355,6 +358,7 @@ public class PuertaAutoCierre : MonoBehaviour
         interactorAgarrando = args.interactorObject;
         transformManoAgarrando = comp.transform;
         posManoInicioAgarre = transformManoAgarrando.position;
+        posManoFiltrada = posManoInicioAgarre;
         tiempoInicioAgarre = Time.unscaledTime;
         anguloInicioAgarre = anguloActual;
         ultimoAnguloHaptic = anguloActual;
@@ -648,11 +652,27 @@ public class PuertaAutoCierre : MonoBehaviour
         rutinaTemblorEntidad = null;
     }
 
+    private void ActualizarColisionConJugador(bool ignorar)
+    {
+        if (hitboxPositivo == null) return;
+        if (colisionJugadorIgnorada == ignorar) return;
+
+        if (cachePlayerCC == null)
+            cachePlayerCC = FindAnyObjectByType<CharacterController>(FindObjectsInactive.Include);
+
+        if (cachePlayerCC != null)
+        {
+            Physics.IgnoreCollision(hitboxPositivo, cachePlayerCC, ignorar);
+            colisionJugadorIgnorada = ignorar;
+        }
+    }
+
     void Update()
     {
-        // Seguimiento físico en vivo cuando el jugador jala o empuja la puerta con el control VR
+        // Seguimiento físico suavizado cuando el jugador jala o empuja la puerta con el control VR
         if (interactorAgarrando != null && transformManoAgarrando != null)
         {
+            ActualizarColisionConJugador(true);
             Vector3 posRef = Camera.main != null
                 ? ObtenerPuntoMasCercano(Camera.main.transform.position)
                 : ObtenerPosicionMundial();
@@ -663,11 +683,13 @@ public class PuertaAutoCierre : MonoBehaviour
                 return;
             }
 
+            posManoFiltrada = Vector3.Lerp(posManoFiltrada, transformManoAgarrando.position, 1f - Mathf.Exp(-14f * Time.deltaTime));
+
             float duracionAgarre = Time.unscaledTime - tiempoInicioAgarre;
-            Vector3 deltaManoXZ = transformManoAgarrando.position - posManoInicioAgarre;
+            Vector3 deltaManoXZ = posManoFiltrada - posManoInicioAgarre;
             deltaManoXZ.y = 0f;
 
-            if (!arrastrandoConManoVR && (duracionAgarre >= 0.10f || deltaManoXZ.magnitude >= 0.03f))
+            if (!arrastrandoConManoVR && (duracionAgarre >= 0.12f || deltaManoXZ.magnitude >= 0.045f))
             {
                 arrastrandoConManoVR = true;
             }
@@ -688,7 +710,7 @@ public class PuertaAutoCierre : MonoBehaviour
 
                 Vector3 vIni = posManoInicioAgarre - puntoBisagraMundial;
                 vIni.y = 0f;
-                Vector3 vAct = transformManoAgarrando.position - puntoBisagraMundial;
+                Vector3 vAct = posManoFiltrada - puntoBisagraMundial;
                 vAct.y = 0f;
                 float avanceArcoGrados = (vIni.sqrMagnitude > 0.03f && vAct.sqrMagnitude > 0.03f)
                     ? Vector3.SignedAngle(vIni, vAct, Vector3.up) * signoApertura * 1.15f
@@ -701,7 +723,7 @@ public class PuertaAutoCierre : MonoBehaviour
                 float magnitudObjetivo = Mathf.Clamp(Mathf.Abs(anguloInicioAgarre) + avanceFinal, 0f, maxGrados);
                 float anguloMetaMano = magnitudObjetivo * signoApertura;
 
-                anguloActual = Mathf.Lerp(anguloActual, anguloMetaMano, 1f - Mathf.Exp(-22f * Time.deltaTime));
+                anguloActual = Mathf.Lerp(anguloActual, anguloMetaMano, 1f - Mathf.Exp(-18f * Time.deltaTime));
                 AplicarAnguloDesdeCerrada(anguloActual);
 
                 if (!sonidoArrastreReproducido && Mathf.Abs(anguloActual - anguloInicioAgarre) > 7.5f)
@@ -730,6 +752,9 @@ public class PuertaAutoCierre : MonoBehaviour
             : (abiertaPorAnomalia ? anguloAbierta : anguloAbiertaObjetivoActual);
         float objetivo = estaAbierta ? anguloMetaAbierta : 0f;
         float vel = (estaAbierta && abiertaPorAnomalia) ? velocidadGiroAnomalia : (cierreEsAzote && !estaAbierta ? velocidadGiro * 2.2f : velocidadGiro);
+
+        bool enMovimiento = Mathf.Abs(anguloActual - objetivo) > 0.6f;
+        ActualizarColisionConJugador(enMovimiento);
 
         if (Mathf.Abs(anguloActual - objetivo) > 0.08f)
         {

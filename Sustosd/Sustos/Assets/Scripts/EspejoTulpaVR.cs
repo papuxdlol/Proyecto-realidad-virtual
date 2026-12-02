@@ -85,9 +85,9 @@ public sealed class EspejoTulpaVR : MonoBehaviour
         // Centro local a +1.54m con alto 0.48m -> abarca de +1.30m a +1.78m sobre el suelo:
         // Piso 1 (0.41m): Y = [1.71m, 2.19m] -> por encima del jabón verde (1.678m) y debajo del gabinete (2.235m)
         // Piso 2 (3.74m): Y = [5.04m, 5.52m] -> por encima del jabón verde (5.003m) y debajo del gabinete (5.559m)
-        marco.transform.localPosition = new Vector3(0f, alturaCentroLocal, 0.005f);
+        marco.transform.localPosition = new Vector3(0f, alturaCentroLocal, 0.003f);
         marco.transform.localRotation = Quaternion.identity;
-        marco.transform.localScale = new Vector3(ancho, alto, 0.010f);
+        marco.transform.localScale = new Vector3(ancho, alto, 0.006f);
 
         if (superficieEspejo == null)
         {
@@ -115,7 +115,7 @@ public sealed class EspejoTulpaVR : MonoBehaviour
             rendererEspejo = superficieEspejo.GetComponent<MeshRenderer>();
         }
 
-        superficieEspejo.localPosition = new Vector3(0f, alturaCentroLocal, 0.012f);
+        superficieEspejo.localPosition = new Vector3(0f, alturaCentroLocal, 0.0065f);
         superficieEspejo.localRotation = Quaternion.Euler(0f, 180f, 0f);
         superficieEspejo.localScale = new Vector3(ancho - 0.05f, alto - 0.05f, 1f);
     }

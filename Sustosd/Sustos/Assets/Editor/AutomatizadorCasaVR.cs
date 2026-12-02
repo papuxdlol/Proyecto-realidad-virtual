@@ -135,7 +135,8 @@ public class AutomatizadorCasaVR : EditorWindow
                 {
                     ObjetoAnomalia anom = Undo.AddComponent<ObjetoAnomalia>(obj);
                     anom.nombreCuarto = DetectarCuartoMasCercano(obj.transform.position, anclasDeCuartos);
-                    AudioSource aud = obj.GetComponent<AudioSource>() ?? Undo.AddComponent<AudioSource>(obj);
+                    AudioSource aud = obj.GetComponent<AudioSource>();
+                    if (aud == null) aud = Undo.AddComponent<AudioSource>(obj);
                     aud.playOnAwake = false;
                     aud.spatialBlend = 1f;
 

@@ -186,6 +186,7 @@ public class TabletSistemaVR : MonoBehaviour
         ConstruirInterfazEnTablet();
         AsegurarResplandorRealistaTablet();
         ConfigurarRayosUIMandos();
+        ColocarTabletInicialEnMesita();
         SeleccionarCuartoUI("LivingRoom");
         SeleccionarTipoUI(0);
 
@@ -309,10 +310,53 @@ public class TabletSistemaVR : MonoBehaviour
     }
 
     private UnityEngine.XR.Interaction.Toolkit.Interactables.XRGrabInteractable grabTablet;
+    private UnityEngine.XR.Interaction.Toolkit.Interactors.XRSocketInteractor socketFundaTablet;
     private Transform fundaTablet;
     private float tiempoSueltaSinMano = 0f;
+    private float tiempoReactivarSocketFunda = -1f;
     private bool botonInvocarTabletPrevio = false;
     private bool tabletInvocadaConBoton = false;
+    private bool tabletDescansandoEnMesita = true;
+    private Vector3 posMesitaSala = new Vector3(12.82f, 0.945f, 1.18f);
+    private Quaternion rotMesitaSala = Quaternion.Euler(0f, -125f, 0f);
+
+    private void CalcularPuntoMesitaSala()
+    {
+        GameObject house = GameObject.Find("House");
+        if (house == null) return;
+
+        MeshRenderer mrRevistas = null;
+        MeshRenderer mrMesita = null;
+        foreach (MeshRenderer mr in house.GetComponentsInChildren<MeshRenderer>(true))
+        {
+            if (mr == null) continue;
+            string n = mr.gameObject.name.ToLowerInvariant();
+            if (n == "magazines") mrRevistas = mr;
+            else if (n == "armchair_19.002") mrMesita = mr;
+        }
+
+        if (mrRevistas != null)
+        {
+            Bounds b = mrRevistas.bounds;
+            posMesitaSala = new Vector3(b.center.x + 0.10f, b.max.y + 0.016f, b.center.z - 0.10f);
+        }
+        else if (mrMesita != null)
+        {
+            Bounds b = mrMesita.bounds;
+            posMesitaSala = new Vector3(b.center.x + 0.08f, b.max.y + 0.024f, b.center.z - 0.08f);
+        }
+    }
+
+    private void ColocarTabletInicialEnMesita()
+    {
+        CalcularPuntoMesitaSala();
+        tabletDescansandoEnMesita = true;
+        tabletInvocadaConBoton = false;
+        transform.position = posMesitaSala;
+        transform.rotation = rotMesitaSala;
+        if (socketFundaTablet != null)
+            socketFundaTablet.socketActive = false;
+    }
 
     private void AjustarColliderTabletParaNoBloquearUI()
     {
@@ -335,18 +379,39 @@ public class TabletSistemaVR : MonoBehaviour
             rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
         }
 
+        // Ignorar colisiones físicas entre la Tablet y el CharacterController del jugador para evitar temblores/empujones
+        CharacterController[] ccs = FindObjectsByType<CharacterController>(FindObjectsInactive.Include);
+        Collider[] colsTablet = GetComponentsInChildren<Collider>(true);
+        for (int i = 0; i < colsTablet.Length; i++)
+        {
+            if (colsTablet[i] == null) continue;
+            for (int c = 0; c < ccs.Length; c++)
+            {
+                if (ccs[c] != null)
+                    Physics.IgnoreCollision(colsTablet[i], ccs[c], true);
+            }
+        }
+
         grabTablet = GetComponent<UnityEngine.XR.Interaction.Toolkit.Interactables.XRGrabInteractable>();
         if (grabTablet != null)
         {
             grabTablet.movementType = UnityEngine.XR.Interaction.Toolkit.Interactables.XRBaseInteractable.MovementType.Instantaneous;
             grabTablet.throwOnDetach = false;
             grabTablet.retainTransformParent = false;
+            grabTablet.useDynamicAttach = true;
+            grabTablet.smoothPosition = true;
+            grabTablet.smoothPositionAmount = 16f;
+            grabTablet.tightenPosition = 0.12f;
+            grabTablet.smoothRotation = true;
+            grabTablet.smoothRotationAmount = 16f;
+            grabTablet.tightenRotation = 0.12f;
         }
 
         GameObject objFunda = GameObject.Find("Funda de tablet");
         if (objFunda != null)
         {
             fundaTablet = objFunda.transform;
+            socketFundaTablet = objFunda.GetComponent<UnityEngine.XR.Interaction.Toolkit.Interactors.XRSocketInteractor>();
             SphereCollider sc = objFunda.GetComponent<SphereCollider>();
             if (sc != null)
             {
@@ -361,7 +426,7 @@ public class TabletSistemaVR : MonoBehaviour
         Camera cam = Camera.main;
         if (cam == null) return;
 
-        // 1. Mantener la funda de cintura izquierda orientada con el giro real del jugador en Quest 2 para encontrarla siempre al bajar la mano izquierda
+        // 1. Mantener la funda de torso (pecho izquierdo) orientada con el jugador para verla y tomarla sin agacharse
         if (fundaTablet != null)
         {
             Vector3 fwdPlano = new Vector3(cam.transform.forward.x, 0f, cam.transform.forward.z);
@@ -369,12 +434,13 @@ public class TabletSistemaVR : MonoBehaviour
             fwdPlano.Normalize();
             Vector3 rightPlano = Vector3.Cross(Vector3.up, fwdPlano).normalized;
 
-            Vector3 posCaderaIzq = cam.transform.position
-                                   - Vector3.up * 0.50f
-                                   - rightPlano * 0.23f
-                                   + fwdPlano * 0.15f;
-            fundaTablet.position = Vector3.Lerp(fundaTablet.position, posCaderaIzq, 1f - Mathf.Exp(-14f * Time.deltaTime));
-            fundaTablet.rotation = Quaternion.Slerp(fundaTablet.rotation, Quaternion.LookRotation(fwdPlano, Vector3.up), 1f - Mathf.Exp(-14f * Time.deltaTime));
+            Vector3 posFundaTorso = cam.transform.position
+                                   - Vector3.up * 0.28f
+                                   - rightPlano * 0.19f
+                                   + fwdPlano * 0.21f;
+            Quaternion rotFundaTorso = Quaternion.LookRotation(fwdPlano, Vector3.up) * Quaternion.Euler(-30f, 0f, 0f);
+            fundaTablet.position = Vector3.Lerp(fundaTablet.position, posFundaTorso, 1f - Mathf.Exp(-14f * Time.deltaTime));
+            fundaTablet.rotation = Quaternion.Slerp(fundaTablet.rotation, rotFundaTorso, 1f - Mathf.Exp(-14f * Time.deltaTime));
         }
 
         // 2. Atajo ergonómico en Meta Quest 2 (Botón Y / secundario del mando izquierdo, o tecla T en PC): invocar / guardar la Tablet frente a ti
@@ -389,6 +455,8 @@ public class TabletSistemaVR : MonoBehaviour
         if (botonPresionado && !botonInvocarTabletPrevio)
         {
             tabletInvocadaConBoton = !tabletInvocadaConBoton;
+            if (tabletInvocadaConBoton)
+                tabletDescansandoEnMesita = false;
             EnviarHapticAmbosMandos(0.22f, 0.05f);
         }
         botonInvocarTabletPrevio = botonPresionado;
@@ -399,7 +467,24 @@ public class TabletSistemaVR : MonoBehaviour
             var inter = grabTablet.firstInteractorSelecting;
             agarradaPorMano = inter != null && !(inter is XRSocketInteractor);
             if (agarradaPorMano)
+            {
                 tabletInvocadaConBoton = false;
+                tabletDescansandoEnMesita = false;
+            }
+        }
+
+        // Evitar que la funda jale la Tablet mientras está sostenida, invocada o colocada en la mesita de la sala
+        if (socketFundaTablet != null)
+        {
+            if (agarradaPorMano || tabletInvocadaConBoton || tabletDescansandoEnMesita)
+            {
+                if (socketFundaTablet.socketActive) socketFundaTablet.socketActive = false;
+                tiempoReactivarSocketFunda = Time.unscaledTime + 0.35f;
+            }
+            else if (Time.unscaledTime >= tiempoReactivarSocketFunda)
+            {
+                if (!socketFundaTablet.socketActive) socketFundaTablet.socketActive = true;
+            }
         }
 
         if (agarradaPorMano)
@@ -427,7 +512,19 @@ public class TabletSistemaVR : MonoBehaviour
             return;
         }
 
-        // 3. Si el jugador suelta la Tablet fuera de la funda en mitad de un cuarto, regresarla sola a la funda tras 0.45s para que JAMÁS se pierda
+        // Si se suelta cerca de la mesita de la sala, permitir apoyarla allí ordenadamente
+        if (!tabletDescansandoEnMesita && Vector3.Distance(transform.position, posMesitaSala) < 0.55f)
+            tabletDescansandoEnMesita = true;
+
+        if (tabletDescansandoEnMesita)
+        {
+            tiempoSueltaSinMano = 0f;
+            transform.position = Vector3.Lerp(transform.position, posMesitaSala, 1f - Mathf.Exp(-14f * Time.deltaTime));
+            transform.rotation = Quaternion.Slerp(transform.rotation, rotMesitaSala, 1f - Mathf.Exp(-14f * Time.deltaTime));
+            return;
+        }
+
+        // 3. Si el jugador suelta la Tablet fuera de la funda en mitad de un cuarto, regresarla sola a la funda del torso tras 0.45s para que JAMÁS se pierda
         if (fundaTablet != null && (grabTablet == null || !grabTablet.isSelected))
         {
             float distAFunda = Vector3.Distance(transform.position, fundaTablet.position);

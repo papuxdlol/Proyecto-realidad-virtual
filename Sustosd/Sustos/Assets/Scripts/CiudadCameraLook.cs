@@ -26,6 +26,7 @@ public sealed class CiudadCameraLook : MonoBehaviour
 
     // Por defecto en Meta Quest 2 usamos Giro por Grados (Snap Turn 45°) y velocidad de caminata interior suave (1.85 m/s) para CERO náusea
     public static bool GiroSnapAntiNauseaActivo { get; private set; } = true;
+    private static bool escalaResolucionQuestAplicada = false;
 
     public static void AlternarModoGiroConfortVR()
     {
@@ -159,8 +160,15 @@ public sealed class CiudadCameraLook : MonoBehaviour
 
         if (EsVisorVRRealActivo())
         {
+            if (!escalaResolucionQuestAplicada)
+            {
+                UnityEngine.XR.XRSettings.eyeTextureResolutionScale = 1.15f;
+                escalaResolucionQuestAplicada = true;
+            }
             AplicarConfiguracionConfortLocomocion(GiroSnapAntiNauseaActivo);
         }
+
+        NormalizarInteractoresYCalloutsQuest2();
 
         // Detectar si el prefab de XR Origin ya tiene un TurnProvider activo de XRI para no duplicar el giro del stick derecho en Quest 2
         xriTurnProviderDetectado = false;
@@ -174,6 +182,66 @@ public sealed class CiudadCameraLook : MonoBehaviour
             {
                 xriTurnProviderDetectado = true;
                 break;
+            }
+        }
+    }
+
+    public static void NormalizarInteractoresYCalloutsQuest2()
+    {
+        var flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        MonoBehaviour[] todos = FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include);
+        for (int i = 0; i < todos.Length; i++)
+        {
+            MonoBehaviour mb = todos[i];
+            if (mb == null) continue;
+            System.Type tipo = mb.GetType();
+            string tn = tipo.Name;
+
+            if (tn.Contains("Interactor") && !tn.Contains("Socket") && !tn.Contains("Universal"))
+            {
+                var pSelectTrigger = tipo.GetProperty("selectActionTrigger", flags);
+                if (pSelectTrigger != null && pSelectTrigger.CanWrite && pSelectTrigger.PropertyType.IsEnum)
+                {
+                    // 1 = StateChange (mantener para agarrar, soltar para soltar), nunca Toggle (2)
+                    pSelectTrigger.SetValue(mb, System.Enum.ToObject(pSelectTrigger.PropertyType, 1), null);
+                }
+
+                var pHoveredActivate = tipo.GetProperty("allowHoveredActivate", flags);
+                if (pHoveredActivate != null && pHoveredActivate.CanWrite && pHoveredActivate.PropertyType == typeof(bool))
+                {
+                    pHoveredActivate.SetValue(mb, true, null);
+                }
+
+                var pTrig = tipo.GetProperty("raycastTriggerInteraction", flags);
+                if (pTrig != null && pTrig.CanWrite && pTrig.PropertyType == typeof(QueryTriggerInteraction))
+                {
+                    pTrig.SetValue(mb, QueryTriggerInteraction.Collide, null);
+                }
+                else
+                {
+                    var fTrig = tipo.GetField("m_RaycastTriggerInteraction", flags);
+                    if (fTrig != null && fTrig.FieldType == typeof(QueryTriggerInteraction))
+                        fTrig.SetValue(mb, QueryTriggerInteraction.Collide);
+                }
+            }
+        }
+
+        if (EsVisorVRRealActivo())
+        {
+            Transform[] transforms = FindObjectsByType<Transform>(FindObjectsInactive.Include);
+            for (int i = 0; i < transforms.Length; i++)
+            {
+                Transform t = transforms[i];
+                if (t == null) continue;
+                string nl = t.name.ToLowerInvariant();
+                if (nl.Contains("joystick affordance") || nl.Contains("callout") || nl.Contains("tooltip"))
+                {
+                    if (t.root != null && t.root.name.ToLowerInvariant().Contains("xr origin"))
+                    {
+                        if (t.gameObject.activeSelf)
+                            t.gameObject.SetActive(false);
+                    }
+                }
             }
         }
     }

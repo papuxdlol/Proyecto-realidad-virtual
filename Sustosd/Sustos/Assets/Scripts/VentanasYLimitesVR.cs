@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using TMPro;
 
 public static class VentanasYLimitesVR
@@ -8,32 +9,38 @@ public static class VentanasYLimitesVR
     private static Material materialVidrioTransparente;
     private static Material materialBasePlacaPuerta;
     private static Material materialBordeLatonPlaca;
+    private static bool materialesCasaPulidos = false;
 
     public static void ConfigurarNocheOscuraReal()
     {
-        Color colorNocheProfunda = new Color(0.012f, 0.015f, 0.024f, 1f);
-        Color colorAmbienteNocturno = new Color(0.008f, 0.010f, 0.016f, 1f);
+        Color colorNocheProfunda = new Color(0.008f, 0.010f, 0.016f, 1f);
+        Color colorCieloNocturno = new Color(0.024f, 0.030f, 0.048f, 1f);
+        Color colorHorizonteNocturno = new Color(0.013f, 0.015f, 0.022f, 1f);
+        Color colorSueloOscuro = new Color(0.003f, 0.003f, 0.006f, 1f);
 
         RenderSettings.skybox = null;
-        RenderSettings.ambientMode = AmbientMode.Flat;
-        RenderSettings.ambientLight = colorAmbienteNocturno;
-        RenderSettings.ambientSkyColor = colorAmbienteNocturno;
-        RenderSettings.ambientEquatorColor = colorAmbienteNocturno;
-        RenderSettings.ambientGroundColor = new Color(0.005f, 0.006f, 0.010f, 1f);
-        RenderSettings.ambientIntensity = 0.2f;
-        RenderSettings.reflectionIntensity = 0.05f;
-        RenderSettings.subtractiveShadowColor = new Color(0.02f, 0.025f, 0.04f, 1f);
+        RenderSettings.ambientMode = AmbientMode.Trilight;
+        RenderSettings.ambientLight = colorHorizonteNocturno;
+        RenderSettings.ambientSkyColor = colorCieloNocturno;
+        RenderSettings.ambientEquatorColor = colorHorizonteNocturno;
+        RenderSettings.ambientGroundColor = colorSueloOscuro;
+        RenderSettings.ambientIntensity = 1.0f;
+        RenderSettings.reflectionIntensity = 0.06f;
+        RenderSettings.subtractiveShadowColor = new Color(0.015f, 0.020f, 0.035f, 1f);
 
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
         RenderSettings.fogColor = colorNocheProfunda;
-        RenderSettings.fogDensity = 0.045f;
+        RenderSettings.fogDensity = 0.036f;
 
         foreach (Camera cam in Object.FindObjectsByType<Camera>(FindObjectsInactive.Include))
         {
             if (cam == null) continue;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = colorNocheProfunda;
+            UniversalAdditionalCameraData uacd = cam.GetComponent<UniversalAdditionalCameraData>();
+            if (uacd == null) uacd = cam.gameObject.AddComponent<UniversalAdditionalCameraData>();
+            if (uacd != null) uacd.renderPostProcessing = true;
         }
 
         foreach (Light l in Object.FindObjectsByType<Light>(FindObjectsInactive.Include))
@@ -44,6 +51,112 @@ public static class VentanasYLimitesVR
                 l.intensity = 0.01f;
             }
         }
+
+        AsegurarVolumenPostProcesoTerror(null);
+        PulirMaterialesPBRCasa();
+    }
+
+    public static void AsegurarVolumenPostProcesoTerror(VolumeProfile perfilSerializado = null)
+    {
+        GameObject objVol = GameObject.Find("Volumen_PostProceso_Terror_VR");
+        if (objVol == null)
+            objVol = new GameObject("Volumen_PostProceso_Terror_VR");
+        objVol.layer = 0;
+
+        Volume vol = objVol.GetComponent<Volume>();
+        if (vol == null)
+            vol = objVol.AddComponent<Volume>();
+
+        vol.isGlobal = true;
+        vol.priority = 10f;
+        vol.weight = 1f;
+
+        if (perfilSerializado != null)
+            vol.sharedProfile = perfilSerializado;
+        else if (vol.sharedProfile == null)
+            vol.sharedProfile = ScriptableObject.CreateInstance<VolumeProfile>();
+
+        AplicarParametrosVolumenTerror(vol.sharedProfile);
+    }
+
+    public static void AplicarParametrosVolumenTerror(VolumeProfile profile)
+    {
+        if (profile == null) return;
+
+        if (!profile.TryGet(out Tonemapping tone))
+            tone = profile.Add<Tonemapping>(true);
+        tone.active = true;
+        tone.mode.Override(TonemappingMode.Neutral);
+
+        if (!profile.TryGet(out ColorAdjustments colorAdj))
+            colorAdj = profile.Add<ColorAdjustments>(true);
+        colorAdj.active = true;
+        colorAdj.postExposure.Override(0.08f);
+        colorAdj.contrast.Override(18f);
+        colorAdj.saturation.Override(-14f);
+        colorAdj.colorFilter.Override(new Color(0.93f, 0.96f, 1.0f, 1f));
+
+        if (!profile.TryGet(out Vignette vig))
+            vig = profile.Add<Vignette>(true);
+        vig.active = true;
+        vig.intensity.Override(0.22f);
+        vig.smoothness.Override(0.42f);
+        vig.color.Override(new Color(0.01f, 0.01f, 0.02f, 1f));
+    }
+
+    public static void PulirMaterialesPBRCasa()
+    {
+        if (materialesCasaPulidos && Application.isPlaying) return;
+        GameObject house = GameObject.Find("House");
+        if (house == null) return;
+
+        HashSet<Material> visitados = new HashSet<Material>();
+        foreach (Renderer r in house.GetComponentsInChildren<Renderer>(true))
+        {
+            if (r == null) continue;
+            Material[] mats = r.sharedMaterials;
+            if (mats == null) continue;
+
+            for (int i = 0; i < mats.Length; i++)
+            {
+                Material m = mats[i];
+                if (m == null || !visitados.Add(m)) continue;
+                string mn = (m.name ?? "").ToLowerInvariant();
+                if (mn.StartsWith("mat_") || mn.StartsWith("glass_") || mn.Contains("emissor")) continue;
+                if (!m.HasProperty("_Smoothness")) continue;
+
+                float smoothness = m.GetFloat("_Smoothness");
+                if (mn.Contains("wall") || mn.Contains("plaster") || mn.Contains("paint") || mn.Contains("ceiling") ||
+                    mn.Contains("roof") || mn.Contains("fabric") || mn.Contains("cloth") || mn.Contains("sofa") ||
+                    mn.Contains("armchair") || mn.Contains("bed") || mn.Contains("pillow") || mn.Contains("carpet") ||
+                    mn.Contains("rug") || mn.Contains("curtain") || mn.Contains("paper") || mn.Contains("book") ||
+                    mn.Contains("magazine") || mn.Contains("grass") || mn.Contains("soil") || mn.Contains("brick") ||
+                    mn.Contains("concrete") || mn.Contains("fence"))
+                {
+                    smoothness = 0.12f;
+                }
+                else if (mn.Contains("wood") || mn.Contains("floor") || mn.Contains("parquet") || mn.Contains("door") ||
+                         mn.Contains("table") || mn.Contains("cabinet") || mn.Contains("wardrobe") || mn.Contains("drawer") ||
+                         mn.Contains("shelv") || mn.Contains("cupboard") || mn.Contains("frame") || mn.Contains("stair"))
+                {
+                    smoothness = 0.35f;
+                }
+                else if (mn.Contains("porcelain") || mn.Contains("ceramic") || mn.Contains("toilet") || mn.Contains("washbasin") ||
+                         mn.Contains("bathtub") || mn.Contains("sink") || mn.Contains("fridge") || mn.Contains("refrigerator") ||
+                         mn.Contains("microwave") || mn.Contains("washing") || mn.Contains("metal") || mn.Contains("chrome") ||
+                         mn.Contains("steel") || mn.Contains("electronics"))
+                {
+                    smoothness = 0.68f;
+                }
+                else if (smoothness > 0.42f)
+                {
+                    smoothness = 0.26f;
+                }
+
+                m.SetFloat("_Smoothness", smoothness);
+            }
+        }
+        materialesCasaPulidos = Application.isPlaying;
     }
 
     public static PuertaAutoCierre RestaurarPuertaLavanderiaFaltante()
@@ -408,17 +521,78 @@ public static class VentanasYLimitesVR
         bc.enabled = true;
     }
 
+    private const string NombreContenedorCollidersMuebles = "Contenedor_Colliders_Muebles_VR";
+
     /// <summary>
-    /// Agrega colliders sólidos (positivos y compatibles con CharacterController en Meta Quest 2)
-    /// a todos los muebles grandes de la casa (sofás, camas, mesas, encimeras, electrodomésticos,
-    /// armarios, sanitarios, etc.) que no están cubiertos por House_Colliders.
+    /// Agrega colliders sólidos con escala positiva (1,1,1) en espacio mundial a todos los muebles grandes,
+    /// descomponiendo la cocina y sofás en L en celdas reales para jamás crear una pared invisible en los pasillos.
     /// </summary>
     public static int AsegurarCollidersMueblesTangibles()
     {
+        GameObject houseColliders = GameObject.Find("House_Colliders");
+        if (houseColliders != null)
+        {
+            foreach (Transform tc in houseColliders.GetComponentsInChildren<Transform>(true))
+            {
+                if (tc != null && tc.name.Equals("colliders_014", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (Collider c in tc.GetComponents<Collider>())
+                        c.enabled = false;
+                }
+            }
+        }
+
         GameObject house = GameObject.Find("House");
         if (house == null) return 0;
 
+        GameObject contenedor = GameObject.Find(NombreContenedorCollidersMuebles);
+        if (contenedor == null)
+            contenedor = new GameObject(NombreContenedorCollidersMuebles);
+        contenedor.transform.position = Vector3.zero;
+        contenedor.transform.rotation = Quaternion.identity;
+        contenedor.transform.localScale = Vector3.one;
+
+        // Limpiar cualquier collider antiguo con escala negativa heredada del FBX bajo House
+        List<GameObject> collidersAntiguos = new List<GameObject>();
+        foreach (Transform t in house.GetComponentsInChildren<Transform>(true))
+        {
+            if (t == null) continue;
+            if (t.name == "Collider_Mueble_Solido")
+                collidersAntiguos.Add(t.gameObject);
+        }
+        for (int i = 0; i < collidersAntiguos.Count; i++)
+        {
+            if (collidersAntiguos[i] == null) continue;
+            if (Application.isPlaying) Object.Destroy(collidersAntiguos[i]);
+            else Object.DestroyImmediate(collidersAntiguos[i]);
+        }
+
+        // Limpiar colliders rectos previos en el contenedor (conservando Collider_L_* pre-horneados si la malla no es legible en runtime Android)
+        List<GameObject> paraBorrar = new List<GameObject>();
+        HashSet<string> prefijosLSerializados = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < contenedor.transform.childCount; i++)
+        {
+            Transform ch = contenedor.transform.GetChild(i);
+            if (ch == null) continue;
+            if (ch.name.StartsWith("Collider_L_"))
+            {
+                int sep = ch.name.LastIndexOf('_');
+                if (sep > "Collider_L_".Length)
+                    prefijosLSerializados.Add(ch.name.Substring(0, sep));
+            }
+            else
+            {
+                paraBorrar.Add(ch.gameObject);
+            }
+        }
+        for (int i = 0; i < paraBorrar.Count; i++)
+        {
+            if (Application.isPlaying) Object.Destroy(paraBorrar[i]);
+            else Object.DestroyImmediate(paraBorrar[i]);
+        }
+
         int mueblesProcesados = 0;
+        int idxMueble = 0;
 
         foreach (Transform t in house.GetComponentsInChildren<Transform>(true))
         {
@@ -435,84 +609,208 @@ public static class VentanasYLimitesVR
             MeshRenderer mr = t.GetComponent<MeshRenderer>();
             if (mr == null || !mr.enabled) continue;
 
+            // Quitar cualquier MeshCollider previo de la forma en L si existía para evitar inconsistencias
+            MeshCollider mcExistente = t.GetComponent<MeshCollider>();
+            if (mcExistente != null && mcExistente.enabled)
+                mcExistente.enabled = false;
+
             Bounds b = mr.bounds;
             if (b.size.x < 0.22f || b.size.y < 0.20f || b.size.z < 0.22f)
                 continue;
 
-            // Si ya tiene un MeshCollider sólido válido (p.ej. horneado en Editor para sofás/cocina en L), respetarlo
-            MeshCollider mcExistente = t.GetComponent<MeshCollider>();
-            if (mcExistente != null && mcExistente.enabled && !mcExistente.isTrigger && mcExistente.sharedMesh != null)
+            bool esFormaEnL = n == "kitchen" || n.StartsWith("armchair");
+            if (esFormaEnL)
             {
-                mueblesProcesados++;
-                continue;
-            }
+                string prefijoL = "Collider_L_" + t.name.Trim();
+                MeshFilter mf = t.GetComponent<MeshFilter>();
+                bool puedeLeerMalla = mf != null && mf.sharedMesh != null && (!Application.isPlaying || mf.sharedMesh.isReadable);
 
-            // Para sofás en L (Armchair) o encimeras de cocina en L (Kitchen), usar MeshCollider en Editor
-            // (o si la malla es legible) para no bloquear pasillos ni mesas de centro dentro de la "L".
-            bool esFormaEnL = n.StartsWith("armchair") || n.StartsWith("kitchen");
-            MeshFilter mf = t.GetComponent<MeshFilter>();
-            Vector3 ls = t.lossyScale;
-            bool escalaPositiva = ls.x > 0.0001f && ls.y > 0.0001f && ls.z > 0.0001f;
-
-            if (esFormaEnL && mf != null && mf.sharedMesh != null && escalaPositiva && (!Application.isPlaying || mf.sharedMesh.isReadable))
-            {
-                // Quitar BoxCollider hijo previo si existía
-                Transform hijoViejo = t.Find("Collider_Mueble_Solido");
-                if (hijoViejo != null)
+                if (puedeLeerMalla)
                 {
-                    if (Application.isPlaying) Object.Destroy(hijoViejo.gameObject);
-                    else Object.DestroyImmediate(hijoViejo.gameObject);
+                    EliminarHijosConPrefijo(contenedor.transform, prefijoL + "_");
+                    CrearCollidersDesdeMallaEnCeldas(contenedor.transform, prefijoL, t, mf.sharedMesh, b);
+                    mueblesProcesados++;
                 }
-
-                MeshCollider mc = t.GetComponent<MeshCollider>();
-                if (mc == null) mc = t.gameObject.AddComponent<MeshCollider>();
-                mc.sharedMesh = mf.sharedMesh;
-                mc.convex = false;
-                mc.isTrigger = false;
-                mc.enabled = true;
-                mueblesProcesados++;
+                else if (prefijosLSerializados.Contains(prefijoL))
+                {
+                    // Conservar los colliders exactos horneados previamente en el Editor
+                    mueblesProcesados++;
+                }
+                else
+                {
+                    float fondoBrazo = n == "kitchen" ? 0.62f : 0.82f;
+                    CrearCollidersBrazosPerimetralesEnL(contenedor.transform, prefijoL, b, fondoBrazo);
+                    mueblesProcesados++;
+                }
+                idxMueble++;
                 continue;
             }
 
-            // Para el resto de muebles sólidos (camas, mesas, sillones, refrigerador, estufa, lavadoras,
-            // cómodas, roperos, muebles de baño, inodoros, tina, sillas, estantes), crear un BoxCollider hijo
-            // con escala positiva compensada (100% inmune a escalas negativas del FBX y ultra ligero en Quest 2).
-            Transform hijoCol = t.Find("Collider_Mueble_Solido");
-            if (hijoCol == null)
-            {
-                GameObject colObj = new GameObject("Collider_Mueble_Solido");
-                colObj.layer = 0; // Default (colisiona con CharacterController)
-                hijoCol = colObj.transform;
-                hijoCol.SetParent(t, false);
-            }
-
-            hijoCol.position = b.center;
-            hijoCol.rotation = Quaternion.identity;
-
-            float sx = Mathf.Abs(ls.x) > 0.0001f ? ls.x : 1f;
-            float sy = Mathf.Abs(ls.y) > 0.0001f ? ls.y : 1f;
-            float sz = Mathf.Abs(ls.z) > 0.0001f ? ls.z : 1f;
-            hijoCol.localScale = new Vector3(1f / sx, 1f / sy, 1f / sz);
-
-            BoxCollider bc = hijoCol.GetComponent<BoxCollider>();
-            if (bc == null) bc = hijoCol.gameObject.AddComponent<BoxCollider>();
-
-            // Ligero margen interno en XZ para no atorar al jugador en pasillos angostos ni tapar puertas/cajones del mismo mueble
             float margenXZ = n.StartsWith("chair") ? 0.05f : 0.03f;
             Vector3 tamano = new Vector3(
                 Mathf.Max(0.18f, b.size.x - margenXZ * 2f),
                 Mathf.Max(0.20f, b.size.y - 0.02f),
                 Mathf.Max(0.18f, b.size.z - margenXZ * 2f)
             );
-
-            bc.isTrigger = false;
-            bc.center = Vector3.zero;
-            bc.size = tamano;
-            bc.enabled = true;
+            CrearBoxColliderMuebleEnMundo(contenedor.transform, $"Collider_Mueble_{idxMueble}_{t.name}", b.center, tamano);
+            idxMueble++;
             mueblesProcesados++;
         }
 
         return mueblesProcesados;
+    }
+
+    private static void EliminarHijosConPrefijo(Transform padre, string prefijo)
+    {
+        for (int i = padre.childCount - 1; i >= 0; i--)
+        {
+            Transform ch = padre.GetChild(i);
+            if (ch != null && ch.name.StartsWith(prefijo))
+            {
+                if (Application.isPlaying) Object.Destroy(ch.gameObject);
+                else Object.DestroyImmediate(ch.gameObject);
+            }
+        }
+    }
+
+    private static void CrearBoxColliderMuebleEnMundo(Transform padre, string nombre, Vector3 centroMundial, Vector3 tamano)
+    {
+        GameObject colObj = new GameObject(nombre);
+        colObj.layer = 0;
+        colObj.transform.SetParent(padre, false);
+        colObj.transform.position = centroMundial;
+        colObj.transform.rotation = Quaternion.identity;
+        colObj.transform.localScale = Vector3.one;
+
+        BoxCollider bc = colObj.AddComponent<BoxCollider>();
+        bc.isTrigger = false;
+        bc.center = Vector3.zero;
+        bc.size = tamano;
+        bc.enabled = true;
+    }
+
+    private static void CrearCollidersDesdeMallaEnCeldas(Transform padre, string prefijo, Transform t, Mesh mesh, Bounds b)
+    {
+        Vector3[] verts = mesh.vertices;
+        int[] tris = mesh.triangles;
+        if (verts == null || verts.Length == 0)
+            return;
+
+        const float cell = 0.28f;
+        int nx = Mathf.Clamp(Mathf.CeilToInt(b.size.x / cell), 1, 24);
+        int nz = Mathf.Clamp(Mathf.CeilToInt(b.size.z / cell), 1, 24);
+        bool[,] ocupado = new bool[nx, nz];
+        float dx = b.size.x / nx;
+        float dz = b.size.z / nz;
+
+        void MarcarPunto(Vector3 wp)
+        {
+            int ix = Mathf.Clamp(Mathf.FloorToInt((wp.x - b.min.x) / dx), 0, nx - 1);
+            int iz = Mathf.Clamp(Mathf.FloorToInt((wp.z - b.min.z) / dz), 0, nz - 1);
+            ocupado[ix, iz] = true;
+        }
+
+        for (int i = 0; i < verts.Length; i++)
+            MarcarPunto(t.TransformPoint(verts[i]));
+
+        if (tris != null)
+        {
+            for (int i = 0; i + 2 < tris.Length; i += 3)
+            {
+                Vector3 v0 = t.TransformPoint(verts[tris[i]]);
+                Vector3 v1 = t.TransformPoint(verts[tris[i + 1]]);
+                Vector3 v2 = t.TransformPoint(verts[tris[i + 2]]);
+                MarcarPunto((v0 + v1 + v2) / 3f);
+                MarcarPunto((v0 + v1) * 0.5f);
+                MarcarPunto((v1 + v2) * 0.5f);
+                MarcarPunto((v2 + v0) * 0.5f);
+            }
+        }
+
+        // Fusión codiciosa en rectángulos mínimos para mantener muy pocos colliders sin cubrir huecos vacíos
+        bool[,] visitado = new bool[nx, nz];
+        int creado = 0;
+        for (int z = 0; z < nz; z++)
+        {
+            for (int x = 0; x < nx; x++)
+            {
+                if (!ocupado[x, z] || visitado[x, z]) continue;
+
+                int xEnd = x;
+                while (xEnd + 1 < nx && ocupado[xEnd + 1, z] && !visitado[xEnd + 1, z])
+                    xEnd++;
+
+                int zEnd = z;
+                bool expandirZ = true;
+                while (expandirZ && zEnd + 1 < nz)
+                {
+                    for (int xx = x; xx <= xEnd; xx++)
+                    {
+                        if (!ocupado[xx, zEnd + 1] || visitado[xx, zEnd + 1])
+                        {
+                            expandirZ = false;
+                            break;
+                        }
+                    }
+                    if (expandirZ) zEnd++;
+                }
+
+                for (int zz = z; zz <= zEnd; zz++)
+                    for (int xx = x; xx <= xEnd; xx++)
+                        visitado[xx, zz] = true;
+
+                float xMinR = b.min.x + x * dx + 0.015f;
+                float xMaxR = b.min.x + (xEnd + 1) * dx - 0.015f;
+                float zMinR = b.min.z + z * dz + 0.015f;
+                float zMaxR = b.min.z + (zEnd + 1) * dz - 0.015f;
+                float sxR = Mathf.Max(0.16f, xMaxR - xMinR);
+                float szR = Mathf.Max(0.16f, zMaxR - zMinR);
+
+                Vector3 centro = new Vector3((xMinR + xMaxR) * 0.5f, b.center.y, (zMinR + zMaxR) * 0.5f);
+                Vector3 tam = new Vector3(sxR, Mathf.Max(0.20f, b.size.y - 0.02f), szR);
+                CrearBoxColliderMuebleEnMundo(padre, $"{prefijo}_{creado++}", centro, tam);
+            }
+        }
+    }
+
+    private static void CrearCollidersBrazosPerimetralesEnL(Transform padre, string prefijo, Bounds b, float fondoBrazo)
+    {
+        float yH = Mathf.Max(0.20f, b.size.y - 0.02f);
+        float fx = Mathf.Min(fondoBrazo, b.size.x * 0.45f);
+        float fz = Mathf.Min(fondoBrazo, b.size.z * 0.45f);
+
+        bool muroMinX = HayMuroEnBorde(new Vector3(b.min.x, b.center.y, b.center.z), Vector3.left);
+        bool muroMaxX = HayMuroEnBorde(new Vector3(b.max.x, b.center.y, b.center.z), Vector3.right);
+        bool muroMinZ = HayMuroEnBorde(new Vector3(b.center.x, b.center.y, b.min.z), Vector3.back);
+        bool muroMaxZ = HayMuroEnBorde(new Vector3(b.center.x, b.center.y, b.max.z), Vector3.forward);
+
+        int idx = 0;
+        if (!muroMinX && !muroMaxX) muroMaxX = true;
+        if (!muroMinZ && !muroMaxZ) muroMinZ = true;
+
+        if (muroMaxX)
+            CrearBoxColliderMuebleEnMundo(padre, $"{prefijo}_{idx++}", new Vector3(b.max.x - fx * 0.5f, b.center.y, b.center.z), new Vector3(fx, yH, b.size.z - 0.04f));
+        else if (muroMinX)
+            CrearBoxColliderMuebleEnMundo(padre, $"{prefijo}_{idx++}", new Vector3(b.min.x + fx * 0.5f, b.center.y, b.center.z), new Vector3(fx, yH, b.size.z - 0.04f));
+
+        if (muroMinZ)
+            CrearBoxColliderMuebleEnMundo(padre, $"{prefijo}_{idx++}", new Vector3(b.center.x, b.center.y, b.min.z + fz * 0.5f), new Vector3(b.size.x - 0.04f, yH, fz));
+        else if (muroMaxZ)
+            CrearBoxColliderMuebleEnMundo(padre, $"{prefijo}_{idx++}", new Vector3(b.center.x, b.center.y, b.max.z - fz * 0.5f), new Vector3(b.size.x - 0.04f, yH, fz));
+    }
+
+    private static bool HayMuroEnBorde(Vector3 origen, Vector3 dir)
+    {
+        RaycastHit[] hits = Physics.RaycastAll(origen - dir * 0.12f, dir, 0.55f, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < hits.Length; i++)
+        {
+            Collider c = hits[i].collider;
+            if (c == null || c.isTrigger) continue;
+            Transform p = c.transform;
+            if (p.name.ToLowerInvariant().StartsWith("colliders") || (p.parent != null && p.parent.name == "House_Colliders"))
+                return true;
+        }
+        return false;
     }
 
     private static bool EsMuebleSolidoTangible(string n)
@@ -559,12 +857,18 @@ public static class VentanasYLimitesVR
     }
 
     /// <summary>
-    /// Coloca placas arquitectónicas residenciales (madera nogal oscuro + borde latón + tipografía grabada clara)
-    /// en las puertas y muros del pasillo del segundo piso para identificar inequívocamente RECÁMARA 1, RECÁMARA 2, RECÁMARA 3 y BAÑO,
-    /// tanto con la puerta cerrada (placa en ambas caras de la hoja) como abierta (placa mural junto al marco en el pasillo).
+    /// Elimina cualquier letrero de las paredes y conserva únicamente las placas identificadoras
+    /// pegadas al ras en las puertas de RECÁMARA 1, RECÁMARA 2, RECÁMARA 3 y BAÑO.
     /// </summary>
     public static int ConstruirLetrerosHabitaciones()
     {
+        GameObject contenedorMural = GameObject.Find("Contenedor_Placas_Habitaciones_VR");
+        if (contenedorMural != null)
+        {
+            if (Application.isPlaying) Object.Destroy(contenedorMural);
+            else Object.DestroyImmediate(contenedorMural);
+        }
+
         GameObject house = GameObject.Find("House");
         if (house == null) return 0;
 
@@ -601,28 +905,14 @@ public static class VentanasYLimitesVR
         };
 
         Dictionary<string, Transform> puertasEnEscena = new Dictionary<string, Transform>(System.StringComparer.OrdinalIgnoreCase);
-        List<MeshRenderer> marcosPiso2 = new List<MeshRenderer>();
 
         foreach (Transform t in house.GetComponentsInChildren<Transform>(true))
         {
             if (t == null || PuertaAutoCierre.EsObjetoDeHouseCollidersOInvisible(t)) continue;
-            if (t.name.StartsWith("Door_frame"))
-            {
-                MeshRenderer mrF = t.GetComponent<MeshRenderer>();
-                if (mrF != null && mrF.bounds.center.y > 3.2f)
-                    marcosPiso2.Add(mrF);
-            }
-            else if (t.name.StartsWith("Door_00"))
-            {
+            if (t.name.StartsWith("Door_00"))
                 puertasEnEscena[t.name.Trim()] = t;
-            }
         }
 
-        GameObject contenedorMural = GameObject.Find("Contenedor_Placas_Habitaciones_VR");
-        if (contenedorMural == null)
-            contenedorMural = new GameObject("Contenedor_Placas_Habitaciones_VR");
-
-        Vector3 centroPasilloPiso2 = new Vector3(16.15f, 5.20f, -4.15f);
         int placasCreadas = 0;
 
         for (int i = 0; i < puertasPiso2.Length; i++)
@@ -641,7 +931,7 @@ public static class VentanasYLimitesVR
                 Bounds bp = mrPuerta.bounds;
                 bool hojaDelgadaEnX = bp.size.x < bp.size.z;
                 Vector3 ejeNormalHoja = hojaDelgadaEnX ? Vector3.right : Vector3.forward;
-                float mitadGrosorHoja = (hojaDelgadaEnX ? bp.extents.x : bp.extents.z) + 0.005f;
+                float mitadGrosorHoja = (hojaDelgadaEnX ? bp.extents.x : bp.extents.z) + 0.0015f;
                 Vector3 centroPlacaHoja = new Vector3(bp.center.x, bp.min.y + 1.54f, bp.center.z);
 
                 string textoHoja = string.IsNullOrEmpty(info.numero)
@@ -650,64 +940,6 @@ public static class VentanasYLimitesVR
 
                 CrearPlacaDobleCaraEnPuerta(puertaT, "Placa_Identificadora_VR", centroPlacaHoja, ejeNormalHoja, mitadGrosorHoja, textoHoja, !string.IsNullOrEmpty(info.numero));
                 placasCreadas++;
-            }
-
-            if (!string.IsNullOrEmpty(info.numero))
-            {
-                MeshRenderer mejorMarco = null;
-                float menorDist = 1.25f;
-                Vector3 refPos = mrPuerta.bounds.center;
-                for (int m = 0; m < marcosPiso2.Count; m++)
-                {
-                    float d = Vector3.Distance(refPos, marcosPiso2[m].bounds.center);
-                    if (d < menorDist)
-                    {
-                        menorDist = d;
-                        mejorMarco = marcosPiso2[m];
-                    }
-                }
-
-                if (mejorMarco != null)
-                {
-                    Bounds bm = mejorMarco.bounds;
-                    bool muroDelgadoEnX = bm.size.x < bm.size.z;
-                    Vector3 ejeNormalMuro = muroDelgadoEnX ? Vector3.right : Vector3.forward;
-                    Vector3 normalHaciaPasillo = Vector3.Dot(centroPasilloPiso2 - bm.center, ejeNormalMuro) >= 0f ? ejeNormalMuro : -ejeNormalMuro;
-                    Vector3 tangenteMuro = Vector3.Cross(Vector3.up, normalHaciaPasillo).normalized;
-                    float medioAnchoMarco = muroDelgadoEnX ? bm.extents.z : bm.extents.x;
-                    float alturaMuralY = 5.44f;
-
-                    Vector3 mejorPosMural = Vector3.zero;
-                    bool halloMuro = false;
-                    float[] signos = { 1f, -1f };
-                    for (int s = 0; s < signos.Length; s++)
-                    {
-                        Vector3 candidato = new Vector3(bm.center.x, alturaMuralY, bm.center.z)
-                                            + tangenteMuro * (signos[s] * (medioAnchoMarco + 0.19f));
-                        Vector3 origenRay = candidato + normalHaciaPasillo * 0.32f;
-                        if (Physics.Raycast(origenRay, -normalHaciaPasillo, out RaycastHit hitMuro, 0.55f, ~0, QueryTriggerInteraction.Ignore))
-                        {
-                            if (Mathf.Abs(Vector3.Dot(hitMuro.normal, normalHaciaPasillo)) > 0.85f)
-                            {
-                                mejorPosMural = hitMuro.point + normalHaciaPasillo * 0.008f;
-                                halloMuro = true;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (halloMuro)
-                    {
-                        CrearPlacaSimpleEnMundo(
-                            contenedorMural.transform,
-                            $"Placa_Pasillo_Recamara_{info.numero}",
-                            mejorPosMural,
-                            normalHaciaPasillo,
-                            $"{info.numero} · {info.titulo}",
-                            new Vector2(0.25f, 0.078f));
-                        placasCreadas++;
-                    }
-                }
             }
         }
 
@@ -767,7 +999,7 @@ public static class VentanasYLimitesVR
         if (c1 != null) { if (Application.isPlaying) Object.Destroy(c1); else Object.DestroyImmediate(c1); }
         borde.transform.SetParent(nodo.transform, false);
         borde.transform.localPosition = Vector3.zero;
-        borde.transform.localScale = new Vector3(tamano.x, tamano.y, 0.006f);
+        borde.transform.localScale = new Vector3(tamano.x, tamano.y, 0.003f);
         MeshRenderer mrBorde = borde.GetComponent<MeshRenderer>();
         if (mrBorde != null)
         {
@@ -780,8 +1012,8 @@ public static class VentanasYLimitesVR
         Collider c2 = fondo.GetComponent<Collider>();
         if (c2 != null) { if (Application.isPlaying) Object.Destroy(c2); else Object.DestroyImmediate(c2); }
         fondo.transform.SetParent(nodo.transform, false);
-        fondo.transform.localPosition = new Vector3(0f, 0f, 0.0015f);
-        fondo.transform.localScale = new Vector3(tamano.x - 0.012f, tamano.y - 0.012f, 0.006f);
+        fondo.transform.localPosition = new Vector3(0f, 0f, 0.0008f);
+        fondo.transform.localScale = new Vector3(tamano.x - 0.012f, tamano.y - 0.012f, 0.003f);
         MeshRenderer mrFondo = fondo.GetComponent<MeshRenderer>();
         if (mrFondo != null)
         {
@@ -791,7 +1023,7 @@ public static class VentanasYLimitesVR
 
         GameObject txtObj = new GameObject("Texto_Placa_TMP");
         txtObj.transform.SetParent(nodo.transform, false);
-        txtObj.transform.localPosition = new Vector3(0f, 0f, 0.0056f);
+        txtObj.transform.localPosition = new Vector3(0f, 0f, 0.0032f);
         txtObj.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
         txtObj.transform.localScale = Vector3.one;
 

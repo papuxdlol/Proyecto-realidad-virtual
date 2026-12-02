@@ -80,7 +80,9 @@ public class TensionYAmbienteVR : MonoBehaviour
 
     private PuertaAutoCierre[] cachePuertas;
     private InterruptorLuz[] cacheSwitches;
+    private AudioSource fuenteRoomToneCasa;
     private static AudioClip clipZumbido3AM;
+    private static AudioClip clipRoomToneProcedural;
 
     private static readonly Vector3[] PuntosParanoiaCasa = new Vector3[]
     {
@@ -159,6 +161,17 @@ public class TensionYAmbienteVR : MonoBehaviour
 #endif
         if (clipLatidoCorazon == null)
             clipLatidoCorazon = CrearLatidoProcedural();
+
+        if (clipRoomToneProcedural == null)
+            clipRoomToneProcedural = CrearRoomToneAnalogoCasa();
+
+        fuenteRoomToneCasa = gameObject.AddComponent<AudioSource>();
+        fuenteRoomToneCasa.playOnAwake = false;
+        fuenteRoomToneCasa.spatialBlend = 0f;
+        fuenteRoomToneCasa.loop = true;
+        fuenteRoomToneCasa.clip = clipRoomToneProcedural;
+        fuenteRoomToneCasa.volume = 0.024f;
+        fuenteRoomToneCasa.Play();
     }
 
     void Start()
@@ -333,9 +346,21 @@ public class TensionYAmbienteVR : MonoBehaviour
         {
             if (fuenteLatido != null && fuenteLatido.isPlaying) fuenteLatido.Pause();
             if (fuenteSusurros != null && fuenteSusurros.isPlaying) fuenteSusurros.Pause();
+            if (fuenteRoomToneCasa != null && fuenteRoomToneCasa.isPlaying) fuenteRoomToneCasa.volume = 0f;
             if (fuenteGlitchVisor != null && fuenteGlitchVisor.isPlaying) fuenteGlitchVisor.Stop();
             if (canvasGlitchVisor != null && canvasGlitchVisor.gameObject.activeSelf) canvasGlitchVisor.gameObject.SetActive(false);
             return;
+        }
+
+        if (fuenteRoomToneCasa != null)
+        {
+            if (!fuenteRoomToneCasa.isPlaying && clipRoomToneProcedural != null)
+            {
+                fuenteRoomToneCasa.clip = clipRoomToneProcedural;
+                fuenteRoomToneCasa.Play();
+            }
+            float volMeta = InterruptorLuz.EnergiaGeneralCasaActiva ? 0.024f : 0.008f;
+            fuenteRoomToneCasa.volume = Mathf.Lerp(fuenteRoomToneCasa.volume, volMeta, Time.deltaTime * 3.0f);
         }
 
         TabletSistemaVR tablet = TabletSistemaVR.Instancia;
@@ -961,6 +986,40 @@ public class TensionYAmbienteVR : MonoBehaviour
             data[i] = val;
         }
         AudioClip clip = AudioClip.Create("HeartbeatProcedural", samples, 1, sr, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
+    private static AudioClip CrearRoomToneAnalogoCasa()
+    {
+        int sr = 22050;
+        float dur = 4.0f;
+        int samples = Mathf.RoundToInt(sr * dur);
+        float[] rawNoise = new float[samples];
+        float brown = 0f;
+        for (int i = 0; i < samples; i++)
+        {
+            brown = brown * 0.96f + (Random.value * 2f - 1f) * 0.04f;
+            rawNoise[i] = brown;
+        }
+
+        float[] data = new float[samples];
+        int blendSamples = sr / 4;
+        for (int i = 0; i < samples; i++)
+        {
+            float t = (float)i / sr;
+            // Cruzado suave en los bordes para bucle sin clic + zumbido eléctrico tenue de 60 Hz y armónico 120 Hz
+            float noiseVal = rawNoise[i];
+            if (i < blendSamples)
+            {
+                float a = (float)i / blendSamples;
+                noiseVal = Mathf.Lerp(rawNoise[samples - blendSamples + i], rawNoise[i], a);
+            }
+            float hum60 = Mathf.Sin(2f * Mathf.PI * 60f * t) * 0.28f + Mathf.Sin(2f * Mathf.PI * 120f * t) * 0.09f;
+            data[i] = Mathf.Clamp(noiseVal * 1.4f + hum60, -0.95f, 0.95f);
+        }
+
+        AudioClip clip = AudioClip.Create("HouseRoomToneAnalogo", samples, 1, sr, false);
         clip.SetData(data, 0);
         return clip;
     }

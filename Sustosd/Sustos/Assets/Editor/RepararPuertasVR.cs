@@ -15,11 +15,16 @@ using TMPro;
 [InitializeOnLoad]
 public class RepararPuertasVR : EditorWindow
 {
-    private const string AutoFixFlagPath = "Temp/AutoFixSustosVR_v31.flag";
+    private const string AutoFixFlagPath = "Temp/AutoFixSustosVR_v36.flag";
 
     static RepararPuertasVR()
     {
         EditorApplication.delayCall += EjecutarAutoFixSiNecesario;
+        EditorSceneManager.sceneOpened += (scene, mode) =>
+        {
+            if (scene.IsValid() && scene.name == "cuidad")
+                EditorApplication.delayCall += EjecutarAutoFixSiNecesario;
+        };
     }
 
     private static void EjecutarAutoFixSiNecesario()
@@ -30,8 +35,8 @@ public class RepararPuertasVR : EditorWindow
         Scene scene = SceneManager.GetActiveScene();
         if (scene.IsValid() && scene.name == "cuidad")
         {
-            File.WriteAllText(AutoFixFlagPath, "done");
             RepararTodoSilencioso(mostrarDialogo: false);
+            File.WriteAllText(AutoFixFlagPath, "done");
         }
     }
 
@@ -103,11 +108,12 @@ public class RepararPuertasVR : EditorWindow
                 if (xriFalso != null)
                     Undo.DestroyObjectImmediate(xriFalso);
 
-                if ((tcName.StartsWith("door") || tcName.StartsWith("closet_door")) && !tcName.Contains("frame"))
+                if (((tcName.StartsWith("door") || tcName.StartsWith("closet_door")) && !tcName.Contains("frame")) ||
+                    tcName == "colliders_014")
                 {
                     foreach (Collider col in tc.GetComponents<Collider>())
                     {
-                        Undo.RecordObject(col, "Desactivar Collider Puerta Estática");
+                        Undo.RecordObject(col, "Desactivar Collider Puerta Estática o Caja TV");
                         col.enabled = false;
                     }
                 }
@@ -120,7 +126,11 @@ public class RepararPuertasVR : EditorWindow
             if (t == null || t.gameObject.scene.name == null) continue;
             string n = t.name.ToLowerInvariant();
 
-            if (n == "hitbox_vr" || n == "luz_real_cuarto" || n == "palanca_rocker_vr")
+            if (n == "hitbox_vr" || n == "luz_real_cuarto" || n == "palanca_rocker_vr" ||
+                n == "pantalla_interactiva_tv" || n == "cajon_superior_interactivo_vr" ||
+                n == "display_led_hora_vr" || n == "collider_mueble_solido" ||
+                n == "contenedor_placas_habitaciones_vr" || n == "contenedor_hitboxes_switches_vr" ||
+                n == "contenedor_hitboxes_interactivos_vr")
             {
                 Undo.DestroyObjectImmediate(t.gameObject);
                 continue;
@@ -317,10 +327,12 @@ public class RepararPuertasVR : EditorWindow
                 if (cf.luzIndicadora != null)
                 {
                     Undo.RecordObject(cf.luzIndicadora, "Atenuar LED Caja Fusibles");
-                    cf.luzIndicadora.intensity = 0.35f;
-                    cf.luzIndicadora.range = 0.85f;
+                    cf.luzIndicadora.intensity = 0.07f;
+                    cf.luzIndicadora.range = 0.26f;
                     EditorUtility.SetDirty(cf.luzIndicadora);
                 }
+                Undo.RecordObject(cf.transform, "Pegar Caja Fusibles a Pared");
+                cf.transform.localScale = new Vector3(0.32f, 0.42f, 0.055f);
                 EditorUtility.SetDirty(cf);
             }
         }
@@ -328,11 +340,30 @@ public class RepararPuertasVR : EditorWindow
         // 5. Reemplazar los 5 Placeholders de Entidades por sus Modelos 3D Reales y Animarlos + Espejo Tulpa
         int entidadesModeladas = ActualizarModelos3DDeEntidades();
 
-        // 6. Hacer ventanas transparentes, construir barreras exteriores, colocar placas de Recámaras 1-3, configurar cajones/electrónicos y normalizar cuartos
+        // 6. Hacer ventanas transparentes, construir barreras exteriores, colocar placas en puertas (sin paredes), configurar cajones/electrónicos y normalizar cuartos
         int ventanasTransparentes = VentanasYLimitesVR.HacerVentanasTransparentes();
+        VentanasYLimitesVR.ConfigurarNocheOscuraReal();
+        UnityEngine.Rendering.VolumeProfile perfilHorror = AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.VolumeProfile>("Assets/Settings/HorrorPostProcessProfile.asset");
+        if (perfilHorror == null)
+        {
+            if (!Directory.Exists("Assets/Settings")) Directory.CreateDirectory("Assets/Settings");
+            perfilHorror = ScriptableObject.CreateInstance<UnityEngine.Rendering.VolumeProfile>();
+            AssetDatabase.CreateAsset(perfilHorror, "Assets/Settings/HorrorPostProcessProfile.asset");
+        }
+        VentanasYLimitesVR.AplicarParametrosVolumenTerror(perfilHorror);
+        foreach (var comp in perfilHorror.components)
+        {
+            if (comp != null && !AssetDatabase.Contains(comp))
+                AssetDatabase.AddObjectToAsset(comp, perfilHorror);
+        }
+        EditorUtility.SetDirty(perfilHorror);
+        AssetDatabase.SaveAssets();
+        VentanasYLimitesVR.AsegurarVolumenPostProcesoTerror(perfilHorror);
+
         VentanasYLimitesVR.ConstruirBarrerasLimitesMapa();
         VentanasYLimitesVR.ConstruirLetrerosHabitaciones();
         InteractorUniversalVR.AsegurarPuertasYSwitchesEnEscena();
+        VentanasYLimitesVR.AsegurarCollidersMueblesTangibles();
 
         foreach (ObjetoAnomalia anom in Object.FindObjectsByType<ObjetoAnomalia>(FindObjectsInactive.Include))
         {
@@ -365,7 +396,7 @@ public class RepararPuertasVR : EditorWindow
             EditorUtility.SetDirty(pisadas);
         }
 
-        // 8. Activar Control de cámara Ciudad para rotación fluida en Meta Quest 2 y PC
+        // 8. Activar Control de cámara Ciudad para rotación fluida en Meta Quest 2 y normalizar interactores XR
         CiudadCameraLook camLook = Object.FindAnyObjectByType<CiudadCameraLook>(FindObjectsInactive.Include);
         if (camLook != null)
         {
@@ -374,6 +405,7 @@ public class RepararPuertasVR : EditorWindow
             camLook.enabled = true;
             EditorUtility.SetDirty(camLook);
         }
+        CiudadCameraLook.NormalizarInteractoresYCalloutsQuest2();
 
         // 9. Importar y conectar los nuevos audios reales seleccionados (Switches, Teléfono, Susurros, Cajones, Electrodomésticos, TV, 3AM, Fusibles, Tablet y Victoria)
         string[] rutasCortosDecompress = {
@@ -469,7 +501,10 @@ public class RepararPuertasVR : EditorWindow
                 me.clipsCanalesTV = clipsTvValidos.ToArray();
                 if (clipTvAnomalia != null) me.clipAnomaliaTV = clipTvAnomalia;
             }
+            me.AutoConfigurarSegunNombre();
+            me.ConstruirHitboxPositivo();
             EditorUtility.SetDirty(me);
+            EditorUtility.SetDirty(me.gameObject);
         }
 
         TabletSistemaVR tablet = Object.FindAnyObjectByType<TabletSistemaVR>(FindObjectsInactive.Include);
@@ -489,6 +524,9 @@ public class RepararPuertasVR : EditorWindow
             tablet.duracionInspeccionInicial = 300f;
             tablet.duracionHoraEnSegundos = 150f;
             tablet.segundosEntreAnomalias = 38f;
+            Undo.RecordObject(tablet.transform, "Posicionar Tablet en Mesita Sala");
+            tablet.transform.position = new Vector3(12.82f, 0.945f, 1.18f);
+            tablet.transform.rotation = Quaternion.Euler(0f, -125f, 0f);
             EditorUtility.SetDirty(tablet);
         }
 
@@ -544,6 +582,13 @@ public class RepararPuertasVR : EditorWindow
                 grabTab.movementType = XRBaseInteractable.MovementType.Instantaneous;
                 grabTab.throwOnDetach = false;
                 grabTab.retainTransformParent = false;
+                grabTab.useDynamicAttach = true;
+                grabTab.smoothPosition = true;
+                grabTab.smoothPositionAmount = 16f;
+                grabTab.tightenPosition = 0.12f;
+                grabTab.smoothRotation = true;
+                grabTab.smoothRotationAmount = 16f;
+                grabTab.tightenRotation = 0.12f;
                 EditorUtility.SetDirty(grabTab);
             }
         }
