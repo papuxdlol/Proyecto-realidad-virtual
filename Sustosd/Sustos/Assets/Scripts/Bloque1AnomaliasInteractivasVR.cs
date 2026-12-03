@@ -203,15 +203,35 @@ public class Bloque1AnomaliasInteractivasVR : MonoBehaviour
         GameObject house = GameObject.Find("House");
         if (house == null) return;
 
-        // 5 ubicaciones sobre muros interiores reales (Sala, Cocina, Recámara 1, Recámara 2, Recámara 3)
+        // 5 ubicaciones verificadas sobre tabiques interiores sin ventanas ni puertas (Sala, Cocina, Recámara 1, Recámara 2, Recámara 3)
         (string nombre, string cuarto, Vector3 centroBusqueda, Vector3 dirHaciaPared)[] cuadros = new[]
         {
-            ("Cuadro_Imagery_Sala",      "LivingRoom", new Vector3(13.20f, 1.78f,  0.50f), Vector3.left),
+            ("Cuadro_Imagery_Sala",      "LivingRoom", new Vector3(17.35f, 1.78f, -2.50f), Vector3.back),
             ("Cuadro_Imagery_Cocina",    "Kitchen",    new Vector3(14.55f, 1.78f, -6.30f), Vector3.right),
-            ("Cuadro_Imagery_Recamara1", "Bedroom1",   new Vector3(12.20f, 5.10f, -0.50f), Vector3.left),
-            ("Cuadro_Imagery_Recamara2", "Bedroom2",   new Vector3(16.80f, 5.10f,  0.50f), Vector3.forward),
-            ("Cuadro_Imagery_Recamara3", "Bedroom3",   new Vector3(16.20f, 5.10f, -6.50f), Vector3.back)
+            ("Cuadro_Imagery_Recamara1", "Bedroom1",   new Vector3(21.10f, 5.15f, -3.80f), Vector3.back),
+            ("Cuadro_Imagery_Recamara2", "Bedroom2",   new Vector3(15.80f, 5.32f,  2.12f), Vector3.right),
+            ("Cuadro_Imagery_Recamara3", "Bedroom3",   new Vector3(14.15f, 5.26f, -8.30f), Vector3.left)
         };
+
+        List<Bounds> zonasProhibidasCuadros = new List<Bounds>();
+        foreach (MeshRenderer mrCasa in house.GetComponentsInChildren<MeshRenderer>(true))
+        {
+            if (mrCasa == null) continue;
+            string nMr = mrCasa.gameObject.name.ToLowerInvariant();
+            if (nMr.StartsWith("window") || (nMr.StartsWith("glass") && !nMr.StartsWith("glass_shower")))
+            {
+                Bounds bz = mrCasa.bounds;
+                bz.Expand(new Vector3(0.85f, 0.60f, 0.85f));
+                zonasProhibidasCuadros.Add(bz);
+            }
+            else if (nMr.StartsWith("door") || nMr.StartsWith("closet_door") || nMr.StartsWith("light_switch") ||
+                     nMr.StartsWith("tv_") || nMr.Contains("espejo"))
+            {
+                Bounds bz = mrCasa.bounds;
+                bz.Expand(new Vector3(0.46f, 0.36f, 0.46f));
+                zonasProhibidasCuadros.Add(bz);
+            }
+        }
 
         Shader shLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
         Material matMarco = new Material(shLit) { name = "Mat_Marco_Cuadro_VR", color = new Color(0.18f, 0.12f, 0.08f, 1f) };
@@ -226,7 +246,7 @@ public class Bloque1AnomaliasInteractivasVR : MonoBehaviour
             objCuadro.transform.SetParent(house.transform, true);
 
             // Buscar el muro arquitectónico despejado mediante Raycast (sin ventanas, puertas, switches ni muebles altos)
-            Vector3 posFinal = info.centroBusqueda + info.dirHaciaPared * 1.6f;
+            Vector3 posFinal = info.centroBusqueda + info.dirHaciaPared * 1.25f;
             Quaternion rotFinal = Quaternion.LookRotation(-info.dirHaciaPared, Vector3.up);
             Vector3 perp = Vector3.Cross(Vector3.up, info.dirHaciaPared).normalized;
             Vector3[] dirsCandidatas = { info.dirHaciaPared, perp, -perp, -info.dirHaciaPared };
@@ -251,10 +271,16 @@ public class Bloque1AnomaliasInteractivasVR : MonoBehaviour
                     Vector3 candidatoPos = hits[h].point + hits[h].normal * 0.005f;
                     Quaternion candidatoRot = Quaternion.LookRotation(-hits[h].normal, Vector3.up);
 
-                    // Verificar en una caja de 0.76m x 0.58m x 0.18m frente a la pared que no choque con ventanas, switches, puertas ni muebles
+                    if (EsPuntoProhibidoParaCuadro(candidatoPos, zonasProhibidasCuadros) ||
+                        !TieneMuroContinuoParaCuadro(info.centroBusqueda, dirP, hits[h].distance, hits[h].normal))
+                    {
+                        break;
+                    }
+
+                    // Verificar en una caja de 0.72m x 0.54m x 0.16m frente a la pared que no choque con ventanas, switches, puertas ni muebles
                     Collider[] solapados = Physics.OverlapBox(
-                        hits[h].point + hits[h].normal * 0.11f,
-                        new Vector3(0.38f, 0.29f, 0.09f),
+                        hits[h].point + hits[h].normal * 0.12f,
+                        new Vector3(0.36f, 0.27f, 0.08f),
                         candidatoRot,
                         ~0,
                         QueryTriggerInteraction.Ignore);
@@ -355,7 +381,45 @@ public class Bloque1AnomaliasInteractivasVR : MonoBehaviour
                 materialAlterado = matCorrupto,
                 materialOriginalGuardado = matNormal
             });
+
+            anom.SincronizarEstadoOriginalActual();
         }
+    }
+
+    private static bool EsPuntoProhibidoParaCuadro(Vector3 punto, List<Bounds> zonasProhibidas)
+    {
+        for (int i = 0; i < zonasProhibidas.Count; i++)
+        {
+            if (zonasProhibidas[i].Contains(punto))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool TieneMuroContinuoParaCuadro(Vector3 origenCentro, Vector3 dirP, float distEsperada, Vector3 normalMuro)
+    {
+        Vector3 tangente = Vector3.Cross(Vector3.up, normalMuro).normalized;
+        float[] offsets = { -0.40f, 0.40f };
+        for (int o = 0; o < offsets.Length; o++)
+        {
+            RaycastHit[] hits = Physics.RaycastAll(origenCentro + tangente * offsets[o], dirP, distEsperada + 0.30f, ~0, QueryTriggerInteraction.Ignore);
+            bool encontradoEnLado = false;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Collider col = hits[i].collider;
+                if (col == null || col.isTrigger) continue;
+                Transform ct = col.transform;
+                string cn = ct.name.ToLowerInvariant();
+                if (!cn.StartsWith("colliders") && (ct.parent == null || ct.parent.name != "House_Colliders")) continue;
+                if (Mathf.Abs(hits[i].distance - distEsperada) < 0.22f && Vector3.Dot(hits[i].normal, normalMuro) > 0.92f)
+                {
+                    encontradoEnLado = true;
+                    break;
+                }
+            }
+            if (!encontradoEnLado) return false;
+        }
+        return true;
     }
 
     // =========================================================================

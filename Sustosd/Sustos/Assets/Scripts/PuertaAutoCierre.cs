@@ -389,7 +389,7 @@ public class PuertaAutoCierre : MonoBehaviour
 
         if (!arrastrandoConManoVR)
         {
-            // Toque/clic rápido (Simulador PC o clic corto en VR): alternar suavemente
+            // Toque corto en VR: alternar suavemente
             anguloAbiertaObjetivoActual = anguloAbierta;
             if (interactorPrevio is XRBaseInputInteractor inputInteractor)
                 inputInteractor.SendHapticImpulse(0.50f, 0.12f);
@@ -424,13 +424,6 @@ public class PuertaAutoCierre : MonoBehaviour
         if (interactorAgarrando != null)
             return;
         ProcesarInteraccion(args.interactorObject);
-    }
-
-    void OnMouseDown()
-    {
-        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
-            return;
-        ProcesarInteraccion(null);
     }
 
     private void ProcesarInteraccion(IXRInteractor interactor)

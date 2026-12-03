@@ -443,13 +443,11 @@ public class TabletSistemaVR : MonoBehaviour
             fundaTablet.rotation = Quaternion.Slerp(fundaTablet.rotation, rotFundaTorso, 1f - Mathf.Exp(-14f * Time.deltaTime));
         }
 
-        // 2. Atajo ergonómico en Meta Quest 2 (Botón Y / secundario del mando izquierdo, o tecla T en PC): invocar / guardar la Tablet frente a ti
+        // 2. Atajo ergonómico en Meta Quest 2 (Botón Y del mando izquierdo): invocar / guardar la Tablet frente a ti
         bool botonPresionado = false;
         if (!leftController.isValid)
             leftController = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
         if (leftController.isValid && leftController.TryGetFeatureValue(CommonUsages.secondaryButton, out bool yPressed) && yPressed)
-            botonPresionado = true;
-        if (UnityEngine.InputSystem.Keyboard.current != null && UnityEngine.InputSystem.Keyboard.current.tKey.isPressed)
             botonPresionado = true;
 
         if (botonPresionado && !botonInvocarTabletPrevio)
@@ -1669,8 +1667,8 @@ public class TabletSistemaVR : MonoBehaviour
             inputModule = eventSystem.gameObject.AddComponent<XRUIInputModule>();
         }
         inputModule.enableXRInput = true;
-        inputModule.enableMouseInput = true;
-        inputModule.enableTouchInput = true;
+        inputModule.enableMouseInput = false;
+        inputModule.enableTouchInput = false;
         inputModule.enableBuiltinActionsAsFallback = true;
     }
 

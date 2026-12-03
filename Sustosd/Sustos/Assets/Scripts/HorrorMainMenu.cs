@@ -269,8 +269,6 @@ public sealed class HorrorMainMenu : MonoBehaviour
     private void Awake()
     {
         menuOpenedAt = Time.unscaledTime;
-        Cursor.visible = true;
-        Cursor.lockState = CursorLockMode.None;
 
         menuAudioSource = GetComponent<AudioSource>();
         if (menuAudioSource == null)
@@ -316,10 +314,10 @@ public sealed class HorrorMainMenu : MonoBehaviour
 
     private void Update()
     {
-        if (vrMenuCanvas == null && XRSettings.isDeviceActive)
+        if (vrMenuCanvas == null)
             TryCreateVrMenu();
 
-        if (vrMenuCanvas != null && XRSettings.isDeviceActive)
+        if (vrMenuCanvas != null)
             RecentrarMenuVrSiEsNecesario();
 
         if (vrClockDigitalTime != null)
@@ -387,16 +385,6 @@ public sealed class HorrorMainMenu : MonoBehaviour
                 cooldownNavStickVr = Time.unscaledTime + 0.28f;
                 CambiarFichaAnomalia(ejeX > 0f ? 1 : -1);
             }
-        }
-
-        if (Keyboard.current != null)
-        {
-            if (Keyboard.current.rightArrowKey.wasPressedThisFrame || Keyboard.current.dKey.wasPressedThisFrame)
-                CambiarFichaAnomalia(1);
-            else if (Keyboard.current.leftArrowKey.wasPressedThisFrame || Keyboard.current.aKey.wasPressedThisFrame)
-                CambiarFichaAnomalia(-1);
-            else if (Keyboard.current.escapeKey.wasPressedThisFrame)
-                CloseActiveSection();
         }
     }
 
@@ -482,34 +470,8 @@ public sealed class HorrorMainMenu : MonoBehaviour
         if (rightHandVr.isValid) rightHandVr.SendHapticImpulse(0u, amp, dur);
     }
 
-    private void OnGUI()
-    {
-        if (XRSettings.isDeviceActive) return;
-
-        EnsureDesktopResources();
-        EnsureStyles();
-        float scale = Mathf.Clamp(Mathf.Min(Screen.width / 1440f, Screen.height / 900f), 0.65f, 1.1f);
-        bool horizontalLayout = Screen.width >= 760 && Screen.height >= 500;
-
-        GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), backgroundTexture);
-
-        if (horizontalLayout) DrawDesktopLayout(scale);
-        else DrawCompactLayout(scale);
-
-        if (openSection != MenuSection.None)
-            DrawSectionPanel(scale);
-
-        if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape && openSection != MenuSection.None)
-        {
-            CloseActiveSection();
-            Event.current.Use();
-        }
-    }
-
     private void TryCreateVrMenu()
     {
-        if (!XRSettings.isDeviceActive) return;
-
         Camera xrCamera = Camera.main != null ? Camera.main : FindAnyObjectByType<Camera>();
         if (xrCamera == null)
         {
@@ -619,8 +581,8 @@ public sealed class HorrorMainMenu : MonoBehaviour
         }
 
         inputModule.enableXRInput = true;
-        inputModule.enableMouseInput = true;
-        inputModule.enableTouchInput = true;
+        inputModule.enableMouseInput = false;
+        inputModule.enableTouchInput = false;
         inputModule.enableBuiltinActionsAsFallback = true;
     }
 

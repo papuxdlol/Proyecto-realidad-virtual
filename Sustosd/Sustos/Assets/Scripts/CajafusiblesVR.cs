@@ -98,7 +98,10 @@ public class CajaFusiblesVR : MonoBehaviour
 
         if (interactable != null)
         {
+            interactable.activated.RemoveListener(AlActivarPalanca);
             interactable.activated.AddListener(AlActivarPalanca);
+            interactable.selectEntered.RemoveListener(AlTirarPalanca);
+            interactable.selectEntered.AddListener(AlTirarPalanca);
         }
     }
 
@@ -107,14 +110,8 @@ public class CajaFusiblesVR : MonoBehaviour
         if (interactable != null)
         {
             interactable.activated.RemoveListener(AlActivarPalanca);
+            interactable.selectEntered.RemoveListener(AlTirarPalanca);
         }
-    }
-
-    void OnMouseDown()
-    {
-        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
-            return;
-        RepararFusibles(null);
     }
 
     void Update()
@@ -156,7 +153,12 @@ public class CajaFusiblesVR : MonoBehaviour
         }
     }
 
-    private void AlTirarPalanca(SelectEnterEventArgs args) => RepararFusibles(args.interactorObject);
+    private void AlTirarPalanca(SelectEnterEventArgs args)
+    {
+        if (interactable != null && interactable.interactionManager != null && args.interactorObject is IXRSelectInteractor selInteractor)
+            interactable.interactionManager.SelectExit(selInteractor, interactable);
+        RepararFusibles(args.interactorObject);
+    }
     private void AlActivarPalanca(ActivateEventArgs args) => RepararFusibles(args.interactorObject);
 
     public void RepararFusibles(IXRInteractor interactor)

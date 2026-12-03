@@ -7,7 +7,6 @@ using UnityEngine.UI;
 using UnityEngine.XR;
 using UnityEngine.XR.Interaction.Toolkit.UI;
 using InputDevice = UnityEngine.XR.InputDevice;
-using Keyboard = UnityEngine.InputSystem.Keyboard;
 
 public sealed class VRPauseMenu : MonoBehaviour
 {
@@ -77,11 +76,6 @@ public sealed class VRPauseMenu : MonoBehaviour
         {
             aButtonWasPressed = false;
         }
-
-        if (Keyboard.current != null && Keyboard.current.pKey.wasPressedThisFrame)
-        {
-            ToggleMenu();
-        }
     }
 
     private void OnDestroy()
@@ -119,6 +113,8 @@ public sealed class VRPauseMenu : MonoBehaviour
         }
 
         inputModule.enableXRInput = true;
+        inputModule.enableMouseInput = false;
+        inputModule.enableTouchInput = false;
         inputModule.enableBuiltinActionsAsFallback = true;
     }
 

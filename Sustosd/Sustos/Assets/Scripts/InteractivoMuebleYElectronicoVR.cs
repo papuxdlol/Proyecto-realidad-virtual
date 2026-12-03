@@ -77,9 +77,14 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
     private RenderTexture rtVideoTV;
     private VideoPlayer videoPlayerTV;
     private int indiceCanalActual = -1;
+    private int pasosCanalEnSesion = 0;
+    private bool encendidaPorAnomalia = false;
+    private bool esperandoFrameVideo = false;
     private float temporizadorGif = 0f;
     private int frameGifActual = 0;
     private bool audioTvPausadoPorMenu = false;
+
+    public Collider HitboxInteractivo => hitboxPositivo;
 
     private static Texture2D[] framesGifProcedural;
     private static Material matCajonMaderaFrente;
@@ -166,7 +171,9 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
         }
         else if (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo)
         {
-            bool encenderPantalla = estaActivoOAbierto && hayEnergia;
+            encendidaPorAnomalia = estaActivoOAbierto && hayEnergia;
+            pasosCanalEnSesion = 0;
+            bool encenderPantalla = encendidaPorAnomalia;
             ActualizarMaterialPantallaTV(encenderPantalla);
             if (luzInteriorOPantalla != null)
                 luzInteriorOPantalla.enabled = encenderPantalla;
@@ -176,24 +183,16 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
                 : (videoClipPersonalizado != null ? videoClipPersonalizado
                    : (clipsCanalesTV != null && clipsCanalesTV.Length > 0 ? clipsCanalesTV[0] : null));
 
-            if (encenderPantalla && clipParaAnomalia != null)
-                AsegurarReproductorVideoTV();
-
-            if (videoPlayerTV != null && clipParaAnomalia != null)
+            if (encenderPantalla)
             {
-                videoPlayerTV.clip = clipParaAnomalia;
-                if (encenderPantalla) videoPlayerTV.Play();
-                else videoPlayerTV.Stop();
+                IniciarCanalVideoTV(clipParaAnomalia, esAnomalia: true);
             }
-            if (encenderPantalla && audioEstaticaLoop != null && clipEstaticaTV != null)
+            else
             {
-                audioEstaticaLoop.clip = clipEstaticaTV;
-                audioEstaticaLoop.volume = clipParaAnomalia != null ? 0.14f : 0.24f;
-                audioEstaticaLoop.Play();
-            }
-            else if (!encenderPantalla && audioEstaticaLoop != null && audioEstaticaLoop.isPlaying)
-            {
-                audioEstaticaLoop.Stop();
+                esperandoFrameVideo = false;
+                if (videoPlayerTV != null) videoPlayerTV.Stop();
+                if (audioVideoTV != null && audioVideoTV.isPlaying) audioVideoTV.Stop();
+                if (audioEstaticaLoop != null && audioEstaticaLoop.isPlaying) audioEstaticaLoop.Stop();
             }
         }
         else if (tipoInteractivo == TipoInteractivoCasa.RadioSonido)
@@ -212,7 +211,9 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
         if (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo)
         {
             if (!hayLuz) return $"{etiquetaHUD} (Sin energía)";
-            return estaActivoOAbierto ? $"Apagar {etiquetaHUD}" : $"Encender {etiquetaHUD}";
+            if (!estaActivoOAbierto) return $"Encender {etiquetaHUD}";
+            if (encendidaPorAnomalia || pasosCanalEnSesion >= 3) return $"Apagar {etiquetaHUD}";
+            return $"Cambiar Canal ({etiquetaHUD})";
         }
         if (tipoInteractivo == TipoInteractivoCasa.RadioSonido)
         {
@@ -581,6 +582,7 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
 
         rendererPantallaTV = GetComponent<MeshRenderer>();
         indiceSubmeshPantalla = 1;
+        Material matRef = null;
         if (rendererPantallaTV != null && rendererPantallaTV.sharedMaterials != null)
         {
             Material[] mats = rendererPantallaTV.sharedMaterials;
@@ -589,6 +591,7 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             {
                 if (mats[i] != null)
                 {
+                    if (matRef == null) matRef = mats[i];
                     string mn = mats[i].name.ToLowerInvariant();
                     if (mn.Contains("emissor") || mn.Contains("mat_pantalla_tv"))
                     {
@@ -602,41 +605,50 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
                 indiceSubmeshPantalla = 0;
         }
 
-        Shader shLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-        materialPantallaApagada = new Material(shLit)
+        try
         {
-            name = "Mat_Pantalla_TV_Apagada",
-            color = new Color(0.03f, 0.035f, 0.045f, 1f)
-        };
-        materialPantallaApagada.SetColor("_BaseColor", new Color(0.03f, 0.035f, 0.045f, 1f));
-        if (materialPantallaApagada.HasProperty("_Smoothness"))
-            materialPantallaApagada.SetFloat("_Smoothness", 0.15f);
+            Shader shLitFallback = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
 
-        Shader shUnlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Texture") ?? Shader.Find("Standard");
-        materialPantallaTV = new Material(shUnlit)
-        {
-            name = "Mat_Pantalla_TV_GifVideo",
-            color = Color.white
-        };
-        if (materialPantallaTV.HasProperty("_BaseColor"))
-            materialPantallaTV.SetColor("_BaseColor", Color.white);
+            materialPantallaApagada = matRef != null ? new Material(matRef) : new Material(shLitFallback);
+            materialPantallaApagada.name = "Mat_Pantalla_TV_Apagada";
+            materialPantallaApagada.mainTexture = null;
+            if (materialPantallaApagada.HasProperty("_BaseMap")) materialPantallaApagada.SetTexture("_BaseMap", null);
+            if (materialPantallaApagada.HasProperty("_EmissionMap")) materialPantallaApagada.SetTexture("_EmissionMap", null);
+            materialPantallaApagada.color = new Color(0.03f, 0.035f, 0.045f, 1f);
+            if (materialPantallaApagada.HasProperty("_BaseColor"))
+                materialPantallaApagada.SetColor("_BaseColor", new Color(0.03f, 0.035f, 0.045f, 1f));
+            if (materialPantallaApagada.HasProperty("_EmissionColor"))
+                materialPantallaApagada.SetColor("_EmissionColor", Color.black);
+            materialPantallaApagada.DisableKeyword("_EMISSION");
+            if (materialPantallaApagada.HasProperty("_Smoothness"))
+                materialPantallaApagada.SetFloat("_Smoothness", 0.15f);
 
-        // El submesh Emissor de TV_03/TV_04 ocupa v = [0.214 .. 0.786]; reescalar V para encuadrar el 100% del video
-        materialPantallaTV.mainTextureScale = new Vector2(1f, 1.748f);
-        materialPantallaTV.mainTextureOffset = new Vector2(0f, -0.374f);
-        if (materialPantallaTV.HasProperty("_BaseMap"))
-        {
-            materialPantallaTV.SetTextureScale("_BaseMap", new Vector2(1f, 1.748f));
-            materialPantallaTV.SetTextureOffset("_BaseMap", new Vector2(0f, -0.374f));
+            // Clonar el material URP serializado del televisor evita que el shader se pierda en builds Android Quest 2
+            materialPantallaTV = matRef != null ? new Material(matRef) : new Material(shLitFallback);
+            materialPantallaTV.name = "Mat_Pantalla_TV_GifVideo";
+            materialPantallaTV.color = Color.white;
+            if (materialPantallaTV.HasProperty("_BaseColor"))
+                materialPantallaTV.SetColor("_BaseColor", Color.white);
+            if (materialPantallaTV.HasProperty("_Smoothness"))
+                materialPantallaTV.SetFloat("_Smoothness", 0.10f);
+            if (materialPantallaTV.HasProperty("_Metallic"))
+                materialPantallaTV.SetFloat("_Metallic", 0f);
+            materialPantallaTV.EnableKeyword("_EMISSION");
+            materialPantallaTV.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+            if (materialPantallaTV.HasProperty("_EmissionColor"))
+                materialPantallaTV.SetColor("_EmissionColor", Color.white);
+
+            AsegurarFramesGifProcedurales();
+            Texture2D texInicial = (framesGifPersonalizado != null && framesGifPersonalizado.Length > 0 && framesGifPersonalizado[0] != null)
+                ? framesGifPersonalizado[0]
+                : framesGifProcedural[0];
+
+            AsignarTexturaPantallaTV(texInicial);
         }
-
-        AsegurarFramesGifProcedurales();
-        Texture2D texInicial = (framesGifPersonalizado != null && framesGifPersonalizado.Length > 0 && framesGifPersonalizado[0] != null)
-            ? framesGifPersonalizado[0]
-            : framesGifProcedural[0];
-
-        materialPantallaTV.SetTexture("_BaseMap", texInicial);
-        materialPantallaTV.mainTexture = texInicial;
+        catch (System.Exception ex)
+        {
+            Debug.LogWarning($"[TV] No se pudo inicializar el material de pantalla ({gameObject.name}): {ex.Message}");
+        }
 
         direccionFrenteTV = CalcularDireccionFrontalTV(b);
         CrearLuzInteriorElectrodomestico(new Color(0.55f, 0.78f, 1f), 0.18f, 1.75f, direccionFrenteTV * 0.36f);
@@ -673,6 +685,29 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             AsegurarReproductorVideoTV();
 
         ActualizarMaterialPantallaTV(estaActivoOAbierto && InterruptorLuz.EnergiaGeneralCasaActiva);
+    }
+
+    private void AsignarTexturaPantallaTV(Texture tex)
+    {
+        if (materialPantallaTV == null || tex == null) return;
+        // El submesh Emissor de TV_03/TV_04 ocupa v = [0.214 .. 0.786]; reescalar V para encuadrar el 100% del video
+        Vector2 esc = new Vector2(1f, 1.748f);
+        Vector2 off = new Vector2(0f, -0.374f);
+        materialPantallaTV.mainTexture = tex;
+        materialPantallaTV.mainTextureScale = esc;
+        materialPantallaTV.mainTextureOffset = off;
+        if (materialPantallaTV.HasProperty("_BaseMap"))
+        {
+            materialPantallaTV.SetTexture("_BaseMap", tex);
+            materialPantallaTV.SetTextureScale("_BaseMap", esc);
+            materialPantallaTV.SetTextureOffset("_BaseMap", off);
+        }
+        if (materialPantallaTV.HasProperty("_EmissionMap"))
+        {
+            materialPantallaTV.SetTexture("_EmissionMap", tex);
+            materialPantallaTV.SetTextureScale("_EmissionMap", esc);
+            materialPantallaTV.SetTextureOffset("_EmissionMap", off);
+        }
     }
 
     private void AsegurarReproductorVideoTV()
@@ -718,6 +753,10 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
         videoPlayerTV.audioOutputMode = VideoAudioOutputMode.AudioSource;
         videoPlayerTV.EnableAudioTrack(0, true);
         videoPlayerTV.SetTargetAudioSource(0, audioVideoTV);
+        videoPlayerTV.prepareCompleted -= AlPrepararVideoTV;
+        videoPlayerTV.prepareCompleted += AlPrepararVideoTV;
+        videoPlayerTV.errorReceived -= AlErrorVideoTV;
+        videoPlayerTV.errorReceived += AlErrorVideoTV;
 
         if (videoPlayerTV.clip == null)
         {
@@ -727,11 +766,73 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             if (clipInicial != null)
                 videoPlayerTV.clip = clipInicial;
         }
+    }
 
-        if (materialPantallaTV != null)
+    private void AlPrepararVideoTV(VideoPlayer vp)
+    {
+        if (vp == null) return;
+        if (!estaActivoOAbierto || !InterruptorLuz.EnergiaGeneralCasaActiva)
         {
-            materialPantallaTV.SetTexture("_BaseMap", rtVideoTV);
-            materialPantallaTV.mainTexture = rtVideoTV;
+            esperandoFrameVideo = false;
+            vp.Stop();
+            return;
+        }
+        esperandoFrameVideo = false;
+        AsignarTexturaPantallaTV(rtVideoTV);
+        if (audioEstaticaLoop != null && audioEstaticaLoop.isPlaying)
+            audioEstaticaLoop.Stop();
+        vp.Play();
+    }
+
+    private void AlErrorVideoTV(VideoPlayer vp, string mensaje)
+    {
+        Debug.LogWarning($"[TV] Error al decodificar video ({gameObject.name}): {mensaje}");
+        esperandoFrameVideo = false;
+        if (estaActivoOAbierto && InterruptorLuz.EnergiaGeneralCasaActiva && audioEstaticaLoop != null && clipEstaticaTV != null)
+        {
+            audioEstaticaLoop.clip = clipEstaticaTV;
+            audioEstaticaLoop.volume = 0.22f;
+            audioEstaticaLoop.Play();
+        }
+    }
+
+    private void IniciarCanalVideoTV(VideoClip clipElegido, bool esAnomalia)
+    {
+        AsegurarFramesGifProcedurales();
+        Texture2D texSnow = framesGifProcedural[frameGifActual % framesGifProcedural.Length];
+        AsignarTexturaPantallaTV(texSnow);
+
+        if (audioVideoTV != null && audioVideoTV.isPlaying)
+            audioVideoTV.Stop();
+
+        if (clipElegido != null)
+        {
+            AsegurarReproductorVideoTV();
+            if (videoPlayerTV != null)
+            {
+                esperandoFrameVideo = true;
+                videoPlayerTV.Stop();
+                videoPlayerTV.clip = clipElegido;
+                videoPlayerTV.Prepare();
+            }
+            if (audioEstaticaLoop != null && clipEstaticaTV != null)
+            {
+                audioEstaticaLoop.clip = clipEstaticaTV;
+                audioEstaticaLoop.volume = esAnomalia ? 0.14f : 0.16f;
+                audioEstaticaLoop.Play();
+            }
+        }
+        else
+        {
+            esperandoFrameVideo = false;
+            if (videoPlayerTV != null)
+                videoPlayerTV.Stop();
+            if (audioEstaticaLoop != null && clipEstaticaTV != null)
+            {
+                audioEstaticaLoop.clip = clipEstaticaTV;
+                audioEstaticaLoop.volume = 0.24f;
+                audioEstaticaLoop.Play();
+            }
         }
     }
 
@@ -965,7 +1066,12 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
     }
 
     private void OnActivate(ActivateEventArgs args) => ProcesarEventoXR(args.interactorObject);
-    private void OnSelectEntered(SelectEnterEventArgs args) => ProcesarEventoXR(args.interactorObject);
+    private void OnSelectEntered(SelectEnterEventArgs args)
+    {
+        if (interactable != null && interactable.interactionManager != null && args.interactorObject is IXRSelectInteractor selInteractor)
+            interactable.interactionManager.SelectExit(selInteractor, interactable);
+        ProcesarEventoXR(args.interactorObject);
+    }
 
     private void ProcesarEventoXR(IXRInteractor interactor)
     {
@@ -978,21 +1084,12 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
         AlternarEstado();
     }
 
-    void OnMouseDown()
-    {
-        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
-            return;
-        float rangoMax = (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo ||
-                          tipoInteractivo == TipoInteractivoCasa.RadioSonido) ? 2.65f : 2.15f;
-        if (!InteractorUniversalVR.EstaDentroDeRangoYLineaDeVision(ObtenerPosicionMundial(), rangoMax, transform))
-            return;
-        AlternarEstado();
-    }
-
     public void AlternarEstado()
     {
+        float cooldownActual = (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo ||
+                                tipoInteractivo == TipoInteractivoCasa.RadioSonido) ? 0.20f : 0.38f;
         if (ultimoFrameInteraccion == Time.frameCount) return;
-        if (Time.unscaledTime - ultimoTiempoInteraccion < 0.42f) return;
+        if (Time.unscaledTime - ultimoTiempoInteraccion < cooldownActual) return;
         ultimoFrameInteraccion = Time.frameCount;
         ultimoTiempoInteraccion = Time.unscaledTime;
 
@@ -1002,6 +1099,8 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
         if (!hayEnergia && (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo || tipoInteractivo == TipoInteractivoCasa.RadioSonido))
         {
             estaActivoOAbierto = false;
+            encendidaPorAnomalia = false;
+            pasosCanalEnSesion = 0;
             if (audioSource != null && clipBotonTV != null)
             {
                 audioSource.pitch = 0.65f;
@@ -1009,6 +1108,76 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
                 audioSource.pitch = 1f;
             }
             AplicarEstadoEnergiaGeneral(false);
+            return;
+        }
+
+        if (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo)
+        {
+            if (audioSource != null && clipBotonTV != null)
+                audioSource.PlayOneShot(clipBotonTV);
+
+            bool quiereEncenderOCambiar = false;
+            if (!estaActivoOAbierto)
+            {
+                estaActivoOAbierto = true;
+                encendidaPorAnomalia = false;
+                pasosCanalEnSesion = 1;
+                quiereEncenderOCambiar = true;
+            }
+            else if (encendidaPorAnomalia || pasosCanalEnSesion >= 3 || (clipsCanalesTV == null || clipsCanalesTV.Length == 0))
+            {
+                estaActivoOAbierto = false;
+                encendidaPorAnomalia = false;
+                pasosCanalEnSesion = 0;
+            }
+            else
+            {
+                pasosCanalEnSesion++;
+                quiereEncenderOCambiar = true;
+            }
+
+            ActualizarMaterialPantallaTV(estaActivoOAbierto);
+            if (luzInteriorOPantalla != null)
+                luzInteriorOPantalla.enabled = estaActivoOAbierto;
+
+            if (quiereEncenderOCambiar)
+            {
+                VideoClip clipElegido = null;
+                if (clipsCanalesTV != null && clipsCanalesTV.Length > 0)
+                {
+                    int intentos = clipsCanalesTV.Length;
+                    while (intentos-- > 0)
+                    {
+                        if (indiceCanalActual < 0)
+                            indiceCanalActual = Random.Range(0, clipsCanalesTV.Length);
+                        else
+                            indiceCanalActual = (indiceCanalActual + 1) % clipsCanalesTV.Length;
+
+                        if (clipsCanalesTV[indiceCanalActual] != null)
+                        {
+                            clipElegido = clipsCanalesTV[indiceCanalActual];
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    clipElegido = videoClipPersonalizado;
+                }
+
+                IniciarCanalVideoTV(clipElegido, esAnomalia: false);
+            }
+            else
+            {
+                esperandoFrameVideo = false;
+                if (videoPlayerTV != null) videoPlayerTV.Stop();
+                if (audioVideoTV != null && audioVideoTV.isPlaying) audioVideoTV.Stop();
+                if (audioEstaticaLoop != null && audioEstaticaLoop.isPlaying)
+                {
+                    if (gameObject.activeInHierarchy) StartCoroutine(RutinaDesvanecerAudio(audioEstaticaLoop, 0.14f));
+                    else audioEstaticaLoop.Stop();
+                }
+            }
             return;
         }
 
@@ -1027,72 +1196,6 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             ReproducirSonidoPuertaElectrodomesticoOGabinete(estaActivoOAbierto);
             if (luzInteriorOPantalla != null)
                 luzInteriorOPantalla.enabled = estaActivoOAbierto && hayEnergia;
-        }
-        else if (tipoInteractivo == TipoInteractivoCasa.TelevisorConGifOVideo)
-        {
-            if (audioSource != null && clipBotonTV != null)
-                audioSource.PlayOneShot(clipBotonTV);
-            ActualizarMaterialPantallaTV(estaActivoOAbierto);
-            if (luzInteriorOPantalla != null)
-                luzInteriorOPantalla.enabled = estaActivoOAbierto;
-
-            VideoClip clipElegido = null;
-            if (estaActivoOAbierto)
-            {
-                if (clipsCanalesTV != null && clipsCanalesTV.Length > 0)
-                {
-                    if (indiceCanalActual < 0)
-                        indiceCanalActual = Random.Range(0, clipsCanalesTV.Length);
-                    else
-                        indiceCanalActual = (indiceCanalActual + 1) % clipsCanalesTV.Length;
-                    clipElegido = clipsCanalesTV[indiceCanalActual];
-                }
-                else
-                {
-                    clipElegido = videoClipPersonalizado;
-                }
-            }
-
-            if (estaActivoOAbierto && clipElegido != null)
-                AsegurarReproductorVideoTV();
-
-            if (videoPlayerTV != null && clipElegido != null)
-            {
-                videoPlayerTV.clip = clipElegido;
-                if (estaActivoOAbierto)
-                {
-                    if (audioEstaticaLoop != null && audioEstaticaLoop.isPlaying)
-                        audioEstaticaLoop.Stop();
-                    videoPlayerTV.Play();
-                }
-                else
-                {
-                    videoPlayerTV.Stop();
-                }
-            }
-            else
-            {
-                if (videoPlayerTV != null && !estaActivoOAbierto)
-                    videoPlayerTV.Stop();
-
-                if (audioEstaticaLoop != null && clipEstaticaTV != null)
-                {
-                    audioEstaticaLoop.clip = clipEstaticaTV;
-                    if (estaActivoOAbierto)
-                    {
-                        audioEstaticaLoop.volume = 0.24f;
-                        audioEstaticaLoop.Play();
-                    }
-                    else if (gameObject.activeInHierarchy)
-                    {
-                        StartCoroutine(RutinaDesvanecerAudio(audioEstaticaLoop, 0.14f));
-                    }
-                    else
-                    {
-                        audioEstaticaLoop.Stop();
-                    }
-                }
-            }
         }
         else if (tipoInteractivo == TipoInteractivoCasa.RadioSonido)
         {
@@ -1277,7 +1380,19 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
             }
 
             if (!estaActivoOAbierto) return;
-            if (videoPlayerTV != null && videoPlayerTV.clip != null) return;
+
+            if (esperandoFrameVideo && videoPlayerTV != null && videoPlayerTV.isPrepared)
+            {
+                AlPrepararVideoTV(videoPlayerTV);
+                return;
+            }
+
+            if (!esperandoFrameVideo && videoPlayerTV != null && videoPlayerTV.clip != null && videoPlayerTV.isPlaying)
+            {
+                if (materialPantallaTV != null && rtVideoTV != null && materialPantallaTV.mainTexture != rtVideoTV)
+                    AsignarTexturaPantallaTV(rtVideoTV);
+                return;
+            }
 
             Texture2D[] frames = (framesGifPersonalizado != null && framesGifPersonalizado.Length > 0 && framesGifPersonalizado[0] != null)
                 ? framesGifPersonalizado
@@ -1293,10 +1408,7 @@ public class InteractivoMuebleYElectronicoVR : MonoBehaviour
                     frameGifActual = (frameGifActual + 1) % frames.Length;
                     Texture2D tex = frames[frameGifActual];
                     if (tex != null)
-                    {
-                        materialPantallaTV.SetTexture("_BaseMap", tex);
-                        materialPantallaTV.mainTexture = tex;
-                    }
+                        AsignarTexturaPantallaTV(tex);
                 }
             }
         }

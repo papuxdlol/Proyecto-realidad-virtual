@@ -524,6 +524,14 @@ public class ObjetoAnomalia : MonoBehaviour
         }
     }
 
+    public void SincronizarEstadoOriginalActual()
+    {
+        miRenderer = GetComponent<MeshRenderer>();
+        posOriginal = transform.localPosition;
+        rotOriginal = transform.localRotation;
+        cuartoOriginalGuardado = nombreCuarto;
+    }
+
     private void AutoRepararGeometriaYReferencias()
     {
         string n = gameObject.name.ToLowerInvariant();
@@ -1982,7 +1990,7 @@ public class ObjetoAnomalia : MonoBehaviour
                 {
                     if (mr == null) continue;
                     string n = mr.name.ToLowerInvariant();
-                    if (n.StartsWith("window"))
+                    if (n.StartsWith("window") || (n.StartsWith("glass") && !n.StartsWith("glass_shower")))
                         cacheVentanasCasa.Add(mr.bounds);
                 }
             }

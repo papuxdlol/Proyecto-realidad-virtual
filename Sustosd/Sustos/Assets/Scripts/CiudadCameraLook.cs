@@ -8,18 +8,12 @@ using InputDevice = UnityEngine.XR.InputDevice;
 public sealed class CiudadCameraLook : MonoBehaviour
 {
     [SerializeField] private float stickSensitivity = 110f;
-    [SerializeField] private float mouseSensitivity = 0.08f;
     [SerializeField] private float smoothing = 12f;
-    [SerializeField] private float pitchLimit = 80f;
 
     private Camera playerCamera;
     private Transform cameraRig;
-    private Transform pitchPivot;
-    private Quaternion initialPivotRotation;
     private InputDevice rightController;
     private Vector2 smoothedStick;
-    private float pitch;
-    private bool visorVRRealConectado;
     private bool characterControllerAjustado;
     private bool xriTurnProviderDetectado;
     private float proximoChequeoRig = 0f;
@@ -89,31 +83,11 @@ public sealed class CiudadCameraLook : MonoBehaviour
 
     public static bool EsVisorVRRealActivo()
     {
-        if (Application.platform == RuntimePlatform.Android)
-            return true;
-
-        if (!XRSettings.isDeviceActive)
-            return false;
-
-        string loadedDevice = XRSettings.loadedDeviceName != null ? XRSettings.loadedDeviceName.ToLowerInvariant() : "";
-        if (loadedDevice.Contains("mock") || loadedDevice.Contains("simulat"))
-            return false;
-
-        InputDevice head = InputDevices.GetDeviceAtXRNode(XRNode.Head);
-        if (head.isValid)
-        {
-            string headName = head.name != null ? head.name.ToLowerInvariant() : "";
-            if (!headName.Contains("simulat"))
-                return true;
-        }
-
-        return XRSettings.isDeviceActive;
+        return true;
     }
 
     public static void DesactivarSimuladorSiHayVisorReal()
     {
-        if (!EsVisorVRRealActivo()) return;
-
         // Desactivar cualquier simulador XR por nombre de tipo sin referenciar tipos obsoletos
         MonoBehaviour[] comportamientos = FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include);
         for (int i = 0; i < comportamientos.Length; i++)
@@ -158,15 +132,12 @@ public sealed class CiudadCameraLook : MonoBehaviour
             characterControllerAjustado = true;
         }
 
-        if (EsVisorVRRealActivo())
+        if (!escalaResolucionQuestAplicada)
         {
-            if (!escalaResolucionQuestAplicada)
-            {
-                UnityEngine.XR.XRSettings.eyeTextureResolutionScale = 1.15f;
-                escalaResolucionQuestAplicada = true;
-            }
-            AplicarConfiguracionConfortLocomocion(GiroSnapAntiNauseaActivo);
+            UnityEngine.XR.XRSettings.eyeTextureResolutionScale = 1.15f;
+            escalaResolucionQuestAplicada = true;
         }
+        AplicarConfiguracionConfortLocomocion(GiroSnapAntiNauseaActivo);
 
         NormalizarInteractoresYCalloutsQuest2();
 
@@ -197,6 +168,14 @@ public sealed class CiudadCameraLook : MonoBehaviour
             System.Type tipo = mb.GetType();
             string tn = tipo.Name;
 
+            if (tn == "Callout" || tn == "CalloutGazeController")
+            {
+                mb.enabled = false;
+                if (mb.gameObject.activeSelf)
+                    mb.gameObject.SetActive(false);
+                continue;
+            }
+
             if (tn.Contains("Interactor") && !tn.Contains("Socket") && !tn.Contains("Universal"))
             {
                 var pSelectTrigger = tipo.GetProperty("selectActionTrigger", flags);
@@ -226,21 +205,18 @@ public sealed class CiudadCameraLook : MonoBehaviour
             }
         }
 
-        if (EsVisorVRRealActivo())
+        Transform[] transforms = FindObjectsByType<Transform>(FindObjectsInactive.Include);
+        for (int i = 0; i < transforms.Length; i++)
         {
-            Transform[] transforms = FindObjectsByType<Transform>(FindObjectsInactive.Include);
-            for (int i = 0; i < transforms.Length; i++)
+            Transform t = transforms[i];
+            if (t == null) continue;
+            string nl = t.name.ToLowerInvariant();
+            if (nl.Contains("joystick affordance") || nl.Contains("callout") || nl.Contains("tooltip"))
             {
-                Transform t = transforms[i];
-                if (t == null) continue;
-                string nl = t.name.ToLowerInvariant();
-                if (nl.Contains("joystick affordance") || nl.Contains("callout") || nl.Contains("tooltip"))
+                if (t.root != null && t.root.name.ToLowerInvariant().Contains("xr origin"))
                 {
-                    if (t.root != null && t.root.name.ToLowerInvariant().Contains("xr origin"))
-                    {
-                        if (t.gameObject.activeSelf)
-                            t.gameObject.SetActive(false);
-                    }
+                    if (t.gameObject.activeSelf)
+                        t.gameObject.SetActive(false);
                 }
             }
         }
@@ -267,21 +243,14 @@ public sealed class CiudadCameraLook : MonoBehaviour
                 return;
 
             cameraRig = playerCamera.transform.root;
-            pitchPivot = playerCamera.transform.parent;
-            if (pitchPivot != null)
-                initialPivotRotation = pitchPivot.localRotation;
         }
 
-        visorVRRealConectado = EsVisorVRRealActivo();
-        if (visorVRRealConectado)
+        DesactivarSimuladorSiHayVisorReal();
+        // Si XRI ya maneja el giro del stick derecho en Quest 2, no duplicar rotación
+        if (xriTurnProviderDetectado)
         {
-            DesactivarSimuladorSiHayVisorReal();
-            // Si XRI ya maneja el giro del stick derecho en Quest 2, no duplicar rotación
-            if (xriTurnProviderDetectado)
-            {
-                smoothedStick = Vector2.zero;
-                return;
-            }
+            smoothedStick = Vector2.zero;
+            return;
         }
 
         if (TryReadControllerStick(out Vector2 stick))
@@ -290,29 +259,11 @@ public sealed class CiudadCameraLook : MonoBehaviour
             smoothedStick = Vector2.Lerp(smoothedStick, stick, 1f - Mathf.Exp(-smoothing * Time.deltaTime));
 
             float yawDelta = smoothedStick.x * stickSensitivity * Time.deltaTime;
-            float pitchDelta = visorVRRealConectado ? 0f : (smoothedStick.y * stickSensitivity * Time.deltaTime);
-            ApplyRotation(yawDelta, pitchDelta);
+            ApplyRotation(yawDelta);
             return;
         }
 
         smoothedStick = Vector2.zero;
-
-        if (!visorVRRealConectado && Mouse.current != null)
-        {
-            Vector2 mouseDelta = Mouse.current.delta.ReadValue();
-            if (mouseDelta.sqrMagnitude > 0.0001f)
-            {
-                ApplyRotation(mouseDelta.x * mouseSensitivity, mouseDelta.y * mouseSensitivity);
-            }
-        }
-    }
-
-    private void LateUpdate()
-    {
-        if (!visorVRRealConectado && pitchPivot != null)
-        {
-            pitchPivot.localRotation = initialPivotRotation * Quaternion.Euler(pitch, 0f, 0f);
-        }
     }
 
     private bool TryReadControllerStick(out Vector2 stick)
@@ -348,25 +299,15 @@ public sealed class CiudadCameraLook : MonoBehaviour
             }
         }
 
-        if (Gamepad.current != null)
-        {
-            Vector2 gpStick = Gamepad.current.rightStick.ReadValue();
-            if (gpStick.sqrMagnitude > 0.02f)
-            {
-                stick = gpStick;
-                return true;
-            }
-        }
-
         stick = Vector2.zero;
         return false;
     }
 
-    private void ApplyRotation(float yawDelta, float pitchDelta)
+    private void ApplyRotation(float yawDelta)
     {
         if (cameraRig != null && Mathf.Abs(yawDelta) > 0.0001f)
         {
-            if (visorVRRealConectado && playerCamera != null)
+            if (playerCamera != null)
             {
                 cameraRig.RotateAround(playerCamera.transform.position, Vector3.up, yawDelta);
             }
@@ -374,11 +315,6 @@ public sealed class CiudadCameraLook : MonoBehaviour
             {
                 cameraRig.Rotate(Vector3.up, yawDelta, UnityEngine.Space.World);
             }
-        }
-
-        if (!visorVRRealConectado)
-        {
-            pitch = Mathf.Clamp(pitch - pitchDelta, -pitchLimit, pitchLimit);
         }
     }
 }

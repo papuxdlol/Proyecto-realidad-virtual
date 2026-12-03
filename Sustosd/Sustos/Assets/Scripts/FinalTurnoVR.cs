@@ -2,7 +2,6 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
-using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
@@ -145,25 +144,7 @@ public class FinalTurnoVR : MonoBehaviour
         // 1. Puntero láser dual (mano izquierda y derecha) + navegación con joystick + confirmación con Gatillo o Botón A
         ActualizarPunteroLaserQuest2YHover();
 
-        // 2. Atajos de teclado (Simulador PC)
-        if (Keyboard.current != null)
-        {
-            if (derrotaInteractiva)
-            {
-                if (Keyboard.current.rKey.wasPressedThisFrame) { ReintentarTurno(); return; }
-                if (Keyboard.current.mKey.wasPressedThisFrame) { IrAlMenuPrincipal(); return; }
-            }
-            else if (victoriaInteractiva)
-            {
-                if (Keyboard.current.mKey.wasPressedThisFrame || Keyboard.current.enterKey.wasPressedThisFrame)
-                {
-                    IrAlMenuPrincipal();
-                    return;
-                }
-            }
-        }
-
-        // 3. Botón B/Y en Meta Quest 2 regresa directo al Menú Principal (Botón A/X confirma el botón seleccionado, jamás fuerza Reintentar)
+        // 2. Botón B/Y en Meta Quest 2 regresa directo al Menú Principal (Botón A/X confirma el botón seleccionado, jamás fuerza Reintentar)
         if (Time.unscaledTime - tiempoPanelInteractivoActivo >= 0.55f)
         {
             bool secundarioNow = LeerBotonDispositivoVR(UnityEngine.XR.CommonUsages.secondaryButton);
@@ -270,14 +251,9 @@ public class FinalTurnoVR : MonoBehaviour
 
         float nearClipPrevio = cam != null ? cam.nearClipPlane : 0.1f;
 
-        // Enderezar roll SOLO en Simulador de PC (NUNCA forzar rotación de cámara en visor VR real para cero náusea)
+        // Configuración de cámara exclusivamente en Meta Quest 2 (nunca forzar rotación de cámara en visor VR real para cero náusea)
         if (cam != null)
         {
-            if (!CiudadCameraLook.EsVisorVRRealActivo())
-            {
-                Vector3 eul = cam.transform.localEulerAngles;
-                cam.transform.localEulerAngles = new Vector3(0f, eul.y, 0f);
-            }
             cam.nearClipPlane = 0.05f;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = Color.black;
@@ -1483,7 +1459,7 @@ public class FinalTurnoVR : MonoBehaviour
             canvasObj.transform.localPosition = new Vector3(0f, 0f, distZ);
             canvasObj.transform.localRotation = Quaternion.identity;
 
-            // Ajustar escala dinámicamente al FOV y aspecto de la cámara (PC Simulator o Meta Quest 2) para que NUNCA se recorte el título ni los bordes
+            // Ajustar escala dinámicamente al FOV y aspecto de la cámara (Meta Quest 2) para que NUNCA se recorte el título ni los bordes
             float fovVertRad = Mathf.Clamp(cam.fieldOfView, 32f, 105f) * Mathf.Deg2Rad;
             float altoFrustum = 2f * distZ * Mathf.Tan(fovVertRad * 0.5f);
             float anchoFrustum = altoFrustum * Mathf.Max(1.1f, cam.aspect);
@@ -1664,12 +1640,12 @@ public class FinalTurnoVR : MonoBehaviour
             new Vector2(0f, 42f), new Vector2(820f, 96f), 23, TextAnchor.MiddleCenter,
             new Color(0.82f, 0.82f, 0.84f, 1f), FontStyle.Normal, fontTerror);
 
-        Button btnReintentar = CrearBotonUI(panelBotonesDerrota.transform, "Btn_Reintentar", "[ REINTENTAR TURNO ]  (R)",
+        Button btnReintentar = CrearBotonUI(panelBotonesDerrota.transform, "Btn_Reintentar", "[ REINTENTAR TURNO ]",
             new Vector2(0f, -45f), new Vector2(520f, 64f),
             new Color(0.50f, 0.12f, 0.15f, 1f), Color.white, 26, ReintentarTurno, fontTerror);
         botonesFinalesActivos.Add(btnReintentar);
 
-        Button btnMenuDerrota = CrearBotonUI(panelBotonesDerrota.transform, "Btn_MenuPrincipal", "[ IR AL MENÚ PRINCIPAL ]  (M / B)",
+        Button btnMenuDerrota = CrearBotonUI(panelBotonesDerrota.transform, "Btn_MenuPrincipal", "[ IR AL MENÚ PRINCIPAL ]",
             new Vector2(0f, -125f), new Vector2(520f, 64f),
             new Color(0.14f, 0.16f, 0.20f, 1f), new Color(0.92f, 0.92f, 0.94f, 1f), 26, IrAlMenuPrincipal, fontTerror);
         botonesFinalesActivos.Add(btnMenuDerrota);
@@ -1720,7 +1696,7 @@ public class FinalTurnoVR : MonoBehaviour
             new Vector2(0f, 12f), new Vector2(740f, 215f), 25, TextAnchor.MiddleCenter,
             Color.white, FontStyle.Normal, fontTerror);
 
-        Button btnSalirVictoria = CrearBotonUI(panelVictoria.transform, "Btn_SalirMenu_Victoria", "[ IR AL MENÚ PRINCIPAL ]  (M / A / B)",
+        Button btnSalirVictoria = CrearBotonUI(panelVictoria.transform, "Btn_SalirMenu_Victoria", "[ IR AL MENÚ PRINCIPAL ]",
             new Vector2(0f, -140f), new Vector2(540f, 66f),
             new Color(0.15f, 0.44f, 0.22f, 1f), Color.white, 27, IrAlMenuPrincipal, fontTerror);
         botonesFinalesActivos.Add(btnSalirVictoria);

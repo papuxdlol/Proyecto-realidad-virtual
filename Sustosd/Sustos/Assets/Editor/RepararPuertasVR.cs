@@ -15,7 +15,7 @@ using TMPro;
 [InitializeOnLoad]
 public class RepararPuertasVR : EditorWindow
 {
-    private const string AutoFixFlagPath = "Temp/AutoFixSustosVR_v36.flag";
+    private const string AutoFixFlagPath = "Temp/AutoFixSustosVR_v39.flag";
 
     static RepararPuertasVR()
     {
@@ -473,6 +473,23 @@ public class RepararPuertasVR : EditorWindow
                 string nombreLower = Path.GetFileNameWithoutExtension(rutaAsset).ToLowerInvariant();
                 if (nombreLower.Contains("jew or goy"))
                     continue;
+                VideoClipImporter vImp = AssetImporter.GetAtPath(rutaAsset) as VideoClipImporter;
+                if (vImp != null)
+                {
+                    VideoImporterTargetSettings tsAndroid = vImp.GetTargetSettings("Android");
+                    if (tsAndroid == null || !tsAndroid.enableTranscoding || tsAndroid.codec != VideoCodec.H264)
+                    {
+                        if (tsAndroid == null)
+                            tsAndroid = new VideoImporterTargetSettings();
+                        tsAndroid.enableTranscoding = true;
+                        tsAndroid.codec = VideoCodec.H264;
+                        tsAndroid.bitrateMode = VideoBitrateMode.Medium;
+                        tsAndroid.spatialQuality = VideoSpatialQuality.MediumSpatialQuality;
+                        tsAndroid.resizeMode = VideoResizeMode.OriginalSize;
+                        vImp.SetTargetSettings("Android", tsAndroid);
+                        vImp.SaveAndReimport();
+                    }
+                }
                 VideoClip vc = AssetDatabase.LoadAssetAtPath<VideoClip>(rutaAsset);
                 if (vc == null) continue;
                 if (nombreLower.Contains("jupiter") || nombreLower.Contains("static") || nombreLower.Contains("estatica"))
@@ -707,6 +724,9 @@ public class RepararPuertasVR : EditorWindow
             bloque1.InicializarTodoBloque1();
             EditorUtility.SetDirty(bloque1);
         }
+
+        CiudadCameraLook.DesactivarSimuladorSiHayVisorReal();
+        CiudadCameraLook.NormalizarInteractoresYCalloutsQuest2();
 
         Scene activeScene = SceneManager.GetActiveScene();
         if (activeScene.IsValid())

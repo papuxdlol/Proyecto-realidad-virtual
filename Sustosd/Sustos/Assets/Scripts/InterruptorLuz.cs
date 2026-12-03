@@ -641,6 +641,8 @@ public class InterruptorLuz : MonoBehaviour
             sonidoClick.clip = mejorClip;
     }
 
+    public Collider HitboxInteractivo => hitboxPositivo;
+
     public Vector3 ObtenerPosicionMundial()
     {
         MeshRenderer mr = GetComponent<MeshRenderer>();
@@ -672,15 +674,13 @@ public class InterruptorLuz : MonoBehaviour
         }
     }
 
-    void OnMouseDown()
-    {
-        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
-            return;
-        ProcesarInteraccion(null);
-    }
-
     private void OnActivate(ActivateEventArgs args) => ProcesarInteraccion(args.interactorObject);
-    private void OnSelectEntered(SelectEnterEventArgs args) => ProcesarInteraccion(args.interactorObject);
+    private void OnSelectEntered(SelectEnterEventArgs args)
+    {
+        if (interactable != null && interactable.interactionManager != null && args.interactorObject is IXRSelectInteractor selInteractor)
+            interactable.interactionManager.SelectExit(selInteractor, interactable);
+        ProcesarInteraccion(args.interactorObject);
+    }
 
     private void ProcesarInteraccion(IXRInteractor interactor)
     {
