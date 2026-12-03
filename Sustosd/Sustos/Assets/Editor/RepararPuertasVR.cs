@@ -15,7 +15,7 @@ using TMPro;
 [InitializeOnLoad]
 public class RepararPuertasVR : EditorWindow
 {
-    private const string AutoFixFlagPath = "Temp/AutoFixSustosVR_v39.flag";
+    private const string AutoFixFlagPath = "Temp/AutoFixSustosVR_v40.flag";
 
     static RepararPuertasVR()
     {
@@ -725,7 +725,6 @@ public class RepararPuertasVR : EditorWindow
             EditorUtility.SetDirty(bloque1);
         }
 
-        CiudadCameraLook.DesactivarSimuladorSiHayVisorReal();
         CiudadCameraLook.NormalizarInteractoresYCalloutsQuest2();
 
         Scene activeScene = SceneManager.GetActiveScene();

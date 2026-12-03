@@ -83,11 +83,31 @@ public sealed class CiudadCameraLook : MonoBehaviour
 
     public static bool EsVisorVRRealActivo()
     {
-        return true;
+        if (Application.platform == RuntimePlatform.Android)
+            return true;
+
+        if (!XRSettings.isDeviceActive)
+            return false;
+
+        string loadedDevice = XRSettings.loadedDeviceName != null ? XRSettings.loadedDeviceName.ToLowerInvariant() : "";
+        if (loadedDevice.Contains("mock") || loadedDevice.Contains("simulat"))
+            return false;
+
+        InputDevice head = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+        if (head.isValid)
+        {
+            string headName = head.name != null ? head.name.ToLowerInvariant() : "";
+            if (!headName.Contains("simulat"))
+                return true;
+        }
+
+        return XRSettings.isDeviceActive;
     }
 
     public static void DesactivarSimuladorSiHayVisorReal()
     {
+        if (!EsVisorVRRealActivo()) return;
+
         // Desactivar cualquier simulador XR por nombre de tipo sin referenciar tipos obsoletos
         MonoBehaviour[] comportamientos = FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include);
         for (int i = 0; i < comportamientos.Length; i++)
@@ -170,9 +190,8 @@ public sealed class CiudadCameraLook : MonoBehaviour
 
             if (tn == "Callout" || tn == "CalloutGazeController")
             {
+                // Solo desactivar el componente, JAMÁS el GameObject porque CalloutGazeController vive sobre Left/Right Controller
                 mb.enabled = false;
-                if (mb.gameObject.activeSelf)
-                    mb.gameObject.SetActive(false);
                 continue;
             }
 
@@ -210,14 +229,25 @@ public sealed class CiudadCameraLook : MonoBehaviour
         {
             Transform t = transforms[i];
             if (t == null) continue;
+            if (t.root == null || !t.root.name.ToLowerInvariant().Contains("xr origin")) continue;
+
             string nl = t.name.ToLowerInvariant();
-            if (nl.Contains("joystick affordance") || nl.Contains("callout") || nl.Contains("tooltip"))
+            if (nl == "left controller" || nl == "right controller" ||
+                nl == "left controller stabilized" || nl == "right controller stabilized" ||
+                nl == "camera offset" || nl == "main camera" ||
+                nl == "locomotion system" || nl == "move" || nl == "turn" ||
+                nl == "ray interactor" || nl == "direct interactor" || nl == "poke interactor")
             {
-                if (t.root != null && t.root.name.ToLowerInvariant().Contains("xr origin"))
-                {
-                    if (t.gameObject.activeSelf)
-                        t.gameObject.SetActive(false);
-                }
+                if (!t.gameObject.activeSelf)
+                    t.gameObject.SetActive(true);
+                continue;
+            }
+
+            if (nl.Contains("joystick affordance") || nl.Contains("affordance callout") ||
+                nl.Contains("tooltip canvas") || nl.Contains("lazy tooltip"))
+            {
+                if (t.gameObject.activeSelf)
+                    t.gameObject.SetActive(false);
             }
         }
     }
