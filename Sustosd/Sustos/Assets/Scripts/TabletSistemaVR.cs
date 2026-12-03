@@ -53,6 +53,13 @@ public class TabletSistemaVR : MonoBehaviour
     private Button botonEnviarReporte;
     private Image imagenBotonEnviar;
     private Text textoBotonEnviar;
+    private Button botonEscanearCuarto;
+    private Image imagenBotonEscanear;
+    private Text textoBotonEscanear;
+    private Vector2 posBotonEnviarCentrado;
+    private Vector2 sizeBotonEnviarCentrado;
+    private Vector2 posBotonEnviarDividido;
+    private Vector2 sizeBotonEnviarDividido;
 
     private Dictionary<string, Image> botonesCuartos = new Dictionary<string, Image>();
     private Dictionary<int, Image> botonesTipos = new Dictionary<int, Image>();
@@ -84,6 +91,19 @@ public class TabletSistemaVR : MonoBehaviour
     private readonly Color colorBotonEnviarNormal = new Color(0.15f, 0.42f, 0.2f, 1f);
     private readonly Color colorBotonInspeccion = new Color(0.14f, 0.34f, 0.52f, 1f);
     private readonly Color colorBotonProcesando = new Color(0.48f, 0.38f, 0.12f, 1f);
+    private readonly Color colorBotonEscaner = new Color(0.10f, 0.44f, 0.34f, 1f);
+    private readonly Color colorBotonEscanerActivo = new Color(0.18f, 0.62f, 0.46f, 1f);
+
+    private AudioClip sonidoSonarEscaner;
+    private Coroutine rutinaEscanerCalibracion;
+    private bool escanerCalibracionActivo = false;
+    private bool botonEscanearXPrevio = false;
+    private Material materialMarcadorEscaner;
+    private GameObject contenedorMarcadoresEscaner;
+    private readonly List<Transform> poolMarcadoresEscaner = new List<Transform>();
+    private readonly List<MeshRenderer> renderersEscaneadosActivos = new List<MeshRenderer>();
+    private static readonly int PropBaseColor = Shader.PropertyToID("_BaseColor");
+    private static readonly int PropColorLegacy = Shader.PropertyToID("_Color");
 
     private static readonly string[,] HabitacionesCasa = new string[,]
     {
@@ -197,7 +217,7 @@ public class TabletSistemaVR : MonoBehaviour
 
         if (enFaseInspeccion && textoEstadoReporte != null)
         {
-            textoEstadoReporte.text = "Tiempo de gracia";
+            textoEstadoReporte.text = "Tiempo de gracia · Escanear o Botón X";
             textoEstadoReporte.color = new Color(0.65f, 0.88f, 1f, 1f);
         }
     }
@@ -307,6 +327,8 @@ public class TabletSistemaVR : MonoBehaviour
             sonidoProcesando = CrearTonoProcedural("TabletProcessing", 740f, 920f, 0.12f, 0.28f);
         if (sonidoGlitch == null)
             sonidoGlitch = CrearRuidoGlitchProcedural("TabletGlitch", 0.36f, 0.30f);
+        if (sonidoSonarEscaner == null)
+            sonidoSonarEscaner = CrearSonarEscanerProcedural();
     }
 
     private UnityEngine.XR.Interaction.Toolkit.Interactables.XRGrabInteractable grabTablet;
@@ -562,6 +584,13 @@ public class TabletSistemaVR : MonoBehaviour
         // Fase 1: Inspección previa de la casa (11:55 PM -> 12:00 AM, cero anomalías)
         if (enFaseInspeccion)
         {
+            if (!leftController.isValid)
+                leftController = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
+            bool xPressed = leftController.isValid && leftController.TryGetFeatureValue(CommonUsages.primaryButton, out bool xVal) && xVal;
+            if (xPressed && !botonEscanearXPrevio)
+                ActivarEscanerCalibracionCuarto();
+            botonEscanearXPrevio = xPressed;
+
             tiempoRestanteInspeccion -= Time.deltaTime;
             int segRestantes = Mathf.CeilToInt(Mathf.Max(0f, tiempoRestanteInspeccion));
             if (segRestantes != Mathf.RoundToInt(ultimoSegundoInspeccionMostrado))
@@ -631,13 +660,15 @@ public class TabletSistemaVR : MonoBehaviour
         horaActual = 0;
         relojInterno = 0f;
         temporizadorAnomalias = 10f; // Primera anomalía llega ~12s después de iniciar el turno
+        botonEscanearXPrevio = false;
 
+        LimpiarEfectoEscanerCalibracion();
         ActualizarEstadoBotonPrincipal();
         ActualizarRelojUI();
 
         if (textoEstadoReporte != null)
         {
-            textoEstadoReporte.text = "Turno iniciado";
+            textoEstadoReporte.text = "Calibración finalizada · Turno activo";
             textoEstadoReporte.color = colorVerdeSeleccionado;
         }
         if (audioFeedback != null && sonidoClickUI != null)
@@ -689,12 +720,6 @@ public class TabletSistemaVR : MonoBehaviour
                tipo == TipoAnomalia.Preacher ||
                tipo == TipoAnomalia.Corpse ||
                tipo == TipoAnomalia.Tulpa;
-    }
-
-    private void OnDestroy()
-    {
-        if (Instancia == this)
-            Instancia = null;
     }
 
     // =========================================================================
@@ -1270,23 +1295,57 @@ public class TabletSistemaVR : MonoBehaviour
     {
         if (botonEnviarReporte == null) return;
 
+        RectTransform rtEnviar = botonEnviarReporte.GetComponent<RectTransform>();
+        RectTransform rtTextoEnviar = textoBotonEnviar != null ? textoBotonEnviar.rectTransform : null;
+
         if (enFaseInspeccion)
         {
+            if (botonEscanearCuarto != null)
+            {
+                if (!botonEscanearCuarto.gameObject.activeSelf)
+                    botonEscanearCuarto.gameObject.SetActive(true);
+                botonEscanearCuarto.interactable = !escanerCalibracionActivo;
+                if (imagenBotonEscanear != null)
+                    imagenBotonEscanear.color = escanerCalibracionActivo ? colorBotonEscanerActivo : colorBotonEscaner;
+                if (textoBotonEscanear != null)
+                    textoBotonEscanear.text = escanerCalibracionActivo ? "Escaneando..." : "Escanear cuarto";
+            }
+
+            if (rtEnviar != null && sizeBotonEnviarDividido.sqrMagnitude > 0f)
+            {
+                rtEnviar.anchoredPosition = posBotonEnviarDividido;
+                rtEnviar.sizeDelta = sizeBotonEnviarDividido;
+                if (rtTextoEnviar != null) rtTextoEnviar.sizeDelta = sizeBotonEnviarDividido;
+            }
+
             botonEnviarReporte.interactable = true;
             if (imagenBotonEnviar != null) imagenBotonEnviar.color = colorBotonInspeccion;
             if (textoBotonEnviar != null) textoBotonEnviar.text = "Iniciar turno";
         }
-        else if (procesandoReporte)
-        {
-            botonEnviarReporte.interactable = false;
-            if (imagenBotonEnviar != null) imagenBotonEnviar.color = colorBotonProcesando;
-            if (textoBotonEnviar != null) textoBotonEnviar.text = "Enviando.";
-        }
         else
         {
-            botonEnviarReporte.interactable = true;
-            if (imagenBotonEnviar != null) imagenBotonEnviar.color = colorBotonEnviarNormal;
-            if (textoBotonEnviar != null) textoBotonEnviar.text = "Enviar reporte";
+            if (botonEscanearCuarto != null && botonEscanearCuarto.gameObject.activeSelf)
+                botonEscanearCuarto.gameObject.SetActive(false);
+
+            if (rtEnviar != null && sizeBotonEnviarCentrado.sqrMagnitude > 0f)
+            {
+                rtEnviar.anchoredPosition = posBotonEnviarCentrado;
+                rtEnviar.sizeDelta = sizeBotonEnviarCentrado;
+                if (rtTextoEnviar != null) rtTextoEnviar.sizeDelta = sizeBotonEnviarCentrado;
+            }
+
+            if (procesandoReporte)
+            {
+                botonEnviarReporte.interactable = false;
+                if (imagenBotonEnviar != null) imagenBotonEnviar.color = colorBotonProcesando;
+                if (textoBotonEnviar != null) textoBotonEnviar.text = "Enviando.";
+            }
+            else
+            {
+                botonEnviarReporte.interactable = true;
+                if (imagenBotonEnviar != null) imagenBotonEnviar.color = colorBotonEnviarNormal;
+                if (textoBotonEnviar != null) textoBotonEnviar.text = "Enviar reporte";
+            }
         }
     }
 
@@ -1589,10 +1648,25 @@ public class TabletSistemaVR : MonoBehaviour
             new Vector2(0f, statusY * uiScale), statusSize,
             Mathf.RoundToInt((portrait ? 22f : 17f) * uiScale), TextAnchor.MiddleCenter, Color.white);
 
+        posBotonEnviarCentrado = new Vector2(0f, reportY * uiScale);
+        sizeBotonEnviarCentrado = reportSize;
+        float splitOffsetX = (portrait ? 160f : 182f) * uiScale;
+        Vector2 splitSize = (portrait ? new Vector2(300f, 92f) : new Vector2(336f, 46f)) * uiScale;
+        posBotonEnviarDividido = new Vector2(splitOffsetX, reportY * uiScale);
+        sizeBotonEnviarDividido = splitSize;
+
+        botonEscanearCuarto = CreateButton(panelAnomalias.transform, "Btn_Escanear_Cuarto", "Escanear cuarto",
+            new Vector2(-splitOffsetX, reportY * uiScale), splitSize,
+            colorBotonEscaner, Color.white,
+            Mathf.RoundToInt((portrait ? 24f : 19f) * uiScale),
+            ActivarEscanerCalibracionCuarto);
+        imagenBotonEscanear = botonEscanearCuarto.GetComponent<Image>();
+        textoBotonEscanear = botonEscanearCuarto.GetComponentInChildren<Text>();
+
         botonEnviarReporte = CreateButton(panelAnomalias.transform, "Btn_Enviar_Reporte", "Enviar reporte",
-            new Vector2(0f, reportY * uiScale), reportSize,
+            posBotonEnviarCentrado, sizeBotonEnviarCentrado,
             colorBotonEnviarNormal, Color.white,
-            Mathf.RoundToInt((portrait ? 30f : 21f) * uiScale),
+            Mathf.RoundToInt((portrait ? 26f : 20f) * uiScale),
             AlPulsarBotonPrincipal);
         imagenBotonEnviar = botonEnviarReporte.GetComponent<Image>();
         textoBotonEnviar = botonEnviarReporte.GetComponentInChildren<Text>();
@@ -1762,5 +1836,301 @@ public class TabletSistemaVR : MonoBehaviour
         AudioClip clip = AudioClip.Create(nombre, samples, 1, sampleRate, false);
         clip.SetData(data, 0);
         return clip;
+    }
+
+    // =========================================================================
+    // OPCION 1: PULSO ESCÁNER DE CALIBRACIÓN (EXCLUSIVO TIEMPO DE GRACIA 11:55-12:00)
+    // =========================================================================
+    public void ActivarEscanerCalibracionCuarto()
+    {
+        if (!enFaseInspeccion || escanerCalibracionActivo) return;
+
+        if (todasLasAnomalias.Count == 0)
+            RefrescarListaAnomalias();
+
+        Vector3 origenJugador = Camera.main != null ? Camera.main.transform.position : transform.position;
+        string cuartoActual = ObjetoAnomalia.NormalizarCuartoPorPosicion(origenJugador, cuartoElegido);
+
+        cuartoElegido = cuartoActual;
+        foreach (var par in botonesCuartos)
+        {
+            if (par.Value == null) continue;
+            Text txt = par.Value.GetComponentInChildren<Text>();
+            bool esSeleccionado = string.Equals(par.Key, cuartoActual, StringComparison.OrdinalIgnoreCase);
+            par.Value.color = esSeleccionado ? new Color(0.15f, 0.35f, 0.2f, 1f) : colorBotonOscuro;
+            if (txt != null) txt.color = esSeleccionado ? colorVerdeSeleccionado : colorRosaNormal;
+        }
+
+        if (audioFeedback != null && sonidoSonarEscaner != null)
+            audioFeedback.PlayOneShot(sonidoSonarEscaner, 0.55f);
+        EnviarHapticAmbosMandos(0.28f, 0.08f);
+
+        if (rutinaEscanerCalibracion != null)
+            StopCoroutine(rutinaEscanerCalibracion);
+        rutinaEscanerCalibracion = StartCoroutine(RutinaPulsoEscanerCalibracion(cuartoActual, origenJugador));
+    }
+
+    private static bool EsObjetoVigilableParaEscaner(ObjetoAnomalia anom)
+    {
+        if (anom == null || !anom.gameObject.activeInHierarchy || anom.posiblesVariantes == null || anom.posiblesVariantes.Count == 0)
+            return false;
+
+        string nl = anom.gameObject.name.ToLowerInvariant();
+        if (nl.StartsWith("anomalia_") || nl.Contains("luzdedia_unknown") || nl.Contains("mensajepared") || nl.StartsWith("light_switch"))
+            return false;
+
+        bool esPuertaEstructural = (nl.StartsWith("door") || nl.StartsWith("closet_door") || nl.StartsWith("garden_gate"))
+            && !nl.Contains("refrigerator")
+            && !nl.Contains("shower")
+            && !nl.Contains("microwave")
+            && !nl.Contains("washing")
+            && !nl.Contains("cabinet")
+            && !nl.Contains("washbasin");
+        return !esPuertaEstructural;
+    }
+
+    private IEnumerator RutinaPulsoEscanerCalibracion(string cuartoEscaneado, Vector3 origenJugador)
+    {
+        escanerCalibracionActivo = true;
+        ActualizarEstadoBotonPrincipal();
+
+        LimpiarRenderersEscaneados();
+        var itemsRender = new List<(MeshRenderer mr, Color origCol, float dist)>();
+        var renderersUnicos = new HashSet<MeshRenderer>();
+        var posicionesMarcadores = new List<Vector3>();
+        int objetosDetectados = 0;
+
+        for (int i = 0; i < todasLasAnomalias.Count; i++)
+        {
+            ObjetoAnomalia anom = todasLasAnomalias[i];
+            if (!EsObjetoVigilableParaEscaner(anom) || !CoincideCuartoExacto(anom, cuartoEscaneado))
+                continue;
+
+            objetosDetectados++;
+            MeshRenderer[] renderers = anom.GetComponentsInChildren<MeshRenderer>(false);
+            MeshRenderer mrPrimario = null;
+
+            for (int r = 0; r < renderers.Length; r++)
+            {
+                MeshRenderer mr = renderers[r];
+                if (mr == null || !mr.enabled) continue;
+                if (mrPrimario == null) mrPrimario = mr;
+                if (!renderersUnicos.Add(mr)) continue;
+
+                Color origCol = Color.white;
+                Material mat = mr.sharedMaterial;
+                if (mat != null)
+                {
+                    if (mat.HasProperty(PropBaseColor)) origCol = mat.GetColor(PropBaseColor);
+                    else if (mat.HasProperty(PropColorLegacy)) origCol = mat.GetColor(PropColorLegacy);
+                }
+
+                float dist = Vector3.Distance(origenJugador, mr.bounds.center);
+                itemsRender.Add((mr, origCol, dist));
+                renderersEscaneadosActivos.Add(mr);
+            }
+
+            Vector3 puntoBase = anom.transform.position;
+            if (mrPrimario != null)
+            {
+                Bounds b = mrPrimario.bounds;
+                float markerY = Mathf.Min(b.max.y + 0.08f, origenJugador.y + 0.45f);
+                markerY = Mathf.Max(markerY, b.center.y + 0.04f);
+                puntoBase = new Vector3(b.center.x, markerY, b.center.z);
+            }
+            else
+            {
+                puntoBase += Vector3.up * 0.10f;
+            }
+
+            bool demasiadoCerca = false;
+            for (int p = 0; p < posicionesMarcadores.Count; p++)
+            {
+                if ((posicionesMarcadores[p] - puntoBase).sqrMagnitude < 0.0196f)
+                {
+                    demasiadoCerca = true;
+                    break;
+                }
+            }
+            if (!demasiadoCerca)
+                posicionesMarcadores.Add(puntoBase);
+        }
+
+        if (textoEstadoReporte != null && !glitchActivo)
+        {
+            textoEstadoReporte.text = $"{ObtenerNombreCuartoEspanol(cuartoEscaneado)}: {objetosDetectados} ítems vigilables";
+            textoEstadoReporte.color = colorVerdeSeleccionado;
+        }
+
+        if (objetosDetectados == 0)
+        {
+            yield return new WaitForSeconds(1.2f);
+            rutinaEscanerCalibracion = null;
+            LimpiarEfectoEscanerCalibracion();
+            yield break;
+        }
+
+        var marcadoresActivos = new List<(Transform tr, Vector3 basePos)>(posicionesMarcadores.Count);
+        for (int m = 0; m < posicionesMarcadores.Count; m++)
+        {
+            Transform mk = ObtenerOCrearMarcadorEscaner(m);
+            if (mk != null)
+            {
+                mk.position = posicionesMarcadores[m];
+                mk.gameObject.SetActive(true);
+                marcadoresActivos.Add((mk, posicionesMarcadores[m]));
+            }
+        }
+
+        MaterialPropertyBlock mpb = new MaterialPropertyBlock();
+        const float duracionPulso = 3.2f;
+        float elapsed = 0f;
+
+        while (elapsed < duracionPulso)
+        {
+            if (!enFaseInspeccion) break;
+
+            float tNorm = elapsed / duracionPulso;
+            float env = Mathf.Sin(tNorm * Mathf.PI);
+
+            for (int i = 0; i < itemsRender.Count; i++)
+            {
+                var entry = itemsRender[i];
+                if (entry.mr == null) continue;
+
+                float onda = 0.55f + 0.45f * Mathf.Sin(tNorm * Mathf.PI * 4.5f - entry.dist * 1.15f);
+                float mezcla = Mathf.Clamp01(env * (0.45f + 0.55f * onda));
+                Color colObjetivo = new Color(0.24f, 1.18f, 0.62f, entry.origCol.a);
+                Color colPulso = Color.Lerp(entry.origCol, colObjetivo, mezcla);
+
+                mpb.SetColor(PropBaseColor, colPulso);
+                mpb.SetColor(PropColorLegacy, colPulso);
+                entry.mr.SetPropertyBlock(mpb);
+            }
+
+            float escMarcador = Mathf.Clamp01(env * 1.35f) * 0.034f;
+            for (int m = 0; m < marcadoresActivos.Count; m++)
+            {
+                Transform mk = marcadoresActivos[m].tr;
+                if (mk == null) continue;
+                Vector3 basePos = marcadoresActivos[m].basePos;
+                mk.position = basePos + Vector3.up * (Mathf.Sin(elapsed * 5.2f + m * 0.4f) * 0.022f);
+                mk.localRotation = Quaternion.Euler(45f, (elapsed * 145f + m * 24f) % 360f, 45f);
+                mk.localScale = Vector3.one * escMarcador;
+            }
+
+            elapsed += Time.deltaTime;
+            yield return null;
+        }
+
+        rutinaEscanerCalibracion = null;
+        LimpiarEfectoEscanerCalibracion();
+    }
+
+    private Transform ObtenerOCrearMarcadorEscaner(int indice)
+    {
+        if (contenedorMarcadoresEscaner == null)
+            contenedorMarcadoresEscaner = new GameObject("Contenedor_Marcadores_Escaner_VR");
+
+        if (materialMarcadorEscaner == null)
+        {
+            Shader sh = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            materialMarcadorEscaner = new Material(sh)
+            {
+                name = "Mat_Marcador_Escaner_VR",
+                color = new Color(0.32f, 1.0f, 0.64f, 0.92f)
+            };
+            if (materialMarcadorEscaner.HasProperty(PropBaseColor))
+                materialMarcadorEscaner.SetColor(PropBaseColor, new Color(0.32f, 1.0f, 0.64f, 0.92f));
+        }
+
+        while (poolMarcadoresEscaner.Count <= indice)
+        {
+            GameObject cubo = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            cubo.name = "Marcador_Escaner_" + poolMarcadoresEscaner.Count;
+            Collider col = cubo.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+
+            MeshRenderer mr = cubo.GetComponent<MeshRenderer>();
+            if (mr != null)
+            {
+                mr.sharedMaterial = materialMarcadorEscaner;
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+            }
+
+            cubo.transform.SetParent(contenedorMarcadoresEscaner.transform, false);
+            cubo.transform.localScale = Vector3.one * 0.034f;
+            cubo.SetActive(false);
+            poolMarcadoresEscaner.Add(cubo.transform);
+        }
+
+        return poolMarcadoresEscaner[indice];
+    }
+
+    private void LimpiarRenderersEscaneados()
+    {
+        for (int i = 0; i < renderersEscaneadosActivos.Count; i++)
+        {
+            if (renderersEscaneadosActivos[i] != null)
+                renderersEscaneadosActivos[i].SetPropertyBlock(null);
+        }
+        renderersEscaneadosActivos.Clear();
+    }
+
+    public void LimpiarEfectoEscanerCalibracion()
+    {
+        if (rutinaEscanerCalibracion != null)
+        {
+            StopCoroutine(rutinaEscanerCalibracion);
+            rutinaEscanerCalibracion = null;
+        }
+
+        LimpiarRenderersEscaneados();
+
+        for (int i = 0; i < poolMarcadoresEscaner.Count; i++)
+        {
+            if (poolMarcadoresEscaner[i] != null && poolMarcadoresEscaner[i].gameObject.activeSelf)
+                poolMarcadoresEscaner[i].gameObject.SetActive(false);
+        }
+
+        escanerCalibracionActivo = false;
+        ActualizarEstadoBotonPrincipal();
+    }
+
+    private static AudioClip CrearSonarEscanerProcedural()
+    {
+        const int sampleRate = 22050;
+        const float duracion = 0.42f;
+        int samples = Mathf.RoundToInt(sampleRate * duracion);
+        float[] data = new float[samples];
+        for (int i = 0; i < samples; i++)
+        {
+            float p = (float)i / samples;
+            float t = (float)i / sampleRate;
+            float env = Mathf.Sin(Mathf.Min(p * 6f, 1f) * Mathf.PI * 0.5f) * Mathf.Pow(1f - p, 1.5f);
+            float pulso1 = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(980f, 1340f, Mathf.Min(p * 2.5f, 1f)) * t);
+            float pulso2 = (p > 0.25f) ? Mathf.Sin(2f * Mathf.PI * 1620f * t) * 0.35f : 0f;
+            data[i] = (pulso1 * 0.7f + pulso2) * env * 0.42f;
+        }
+        AudioClip clip = AudioClip.Create("TabletSonarScanner", samples, 1, sampleRate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
+    private void OnDisable()
+    {
+        LimpiarEfectoEscanerCalibracion();
+    }
+
+    private void OnDestroy()
+    {
+        LimpiarEfectoEscanerCalibracion();
+        if (contenedorMarcadoresEscaner != null)
+            Destroy(contenedorMarcadoresEscaner);
+        if (materialMarcadorEscaner != null)
+            Destroy(materialMarcadorEscaner);
+        if (Instancia == this)
+            Instancia = null;
     }
 }
